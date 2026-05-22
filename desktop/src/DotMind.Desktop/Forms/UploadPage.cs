@@ -8,6 +8,7 @@ public sealed class UploadPage : UserControl
     private readonly AppStateService _state;
     private readonly Label _statusLabel;
     private readonly Label _fileInfoLabel;
+    private readonly Panel _dropZone;
     private string? _selectedFile;
 
     public UploadPage(LocalEngine api, AppStateService state)
@@ -27,7 +28,7 @@ public sealed class UploadPage : UserControl
         Controls.Add(title);
 
         // Drop zone
-        var dropZone = new Panel
+        _dropZone = new Panel
         {
             Dock = DockStyle.Top,
             Height = 180,
@@ -36,32 +37,28 @@ public sealed class UploadPage : UserControl
             Cursor = Cursors.Hand,
             BackColor = Color.White,
         };
-        dropZone.Paint += (_, e) =>
+        _dropZone.Paint += (_, e) =>
         {
             using var pen = new Pen(Color.FromArgb(0x6E, 0x48, 0xF0), 2) { DashStyle = System.Drawing.Drawing2D.DashStyle.Dash };
-            e.Graphics.DrawRectangle(pen, 4, 4, dropZone.Width - 9, dropZone.Height - 9);
-            var text = _selectedFile is not null ? Path.GetFileName(_selectedFile) : "Drop file here or click to browse";
+            e.Graphics.DrawRectangle(pen, 4, 4, _dropZone.Width - 9, _dropZone.Height - 9);
+            var text = _selectedFile is not null ? Path.GetFileName(_selectedFile) : "Drop file here, click to browse, or press Ctrl+O";
             using var font = new Font("Segoe UI", 14f);
             var sz = e.Graphics.MeasureString(text, font);
             using var brush = new SolidBrush(Color.FromArgb(0x6E, 0x48, 0xF0));
-            e.Graphics.DrawString(text, font, brush, (dropZone.Width - sz.Width) / 2, (dropZone.Height - sz.Height) / 2);
+            e.Graphics.DrawString(text, font, brush, (_dropZone.Width - sz.Width) / 2, (_dropZone.Height - sz.Height) / 2);
         };
-        dropZone.DragEnter += (_, e) =>
+        _dropZone.DragEnter += (_, e) =>
         {
             if (e.Data?.GetDataPresent(DataFormats.FileDrop) == true)
                 e.Effect = DragDropEffects.Copy;
         };
-        dropZone.DragDrop += (_, e) =>
+        _dropZone.DragDrop += (_, e) =>
         {
             if (e.Data?.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
-            {
-                _selectedFile = files[0];
-                _fileInfoLabel.Text = $"Selected: {Path.GetFileName(_selectedFile)} ({new FileInfo(_selectedFile).Length / 1024} KB)";
-                dropZone.Invalidate();
-            }
+                SetSelectedFile(files[0]);
         };
-        dropZone.Click += (_, _) => PickFile(dropZone);
-        Controls.Add(dropZone);
+        _dropZone.Click += (_, _) => PickFile();
+        Controls.Add(_dropZone);
 
         _fileInfoLabel = new Label
         {
@@ -100,19 +97,29 @@ public sealed class UploadPage : UserControl
         Controls.Add(_statusLabel);
     }
 
-    private void PickFile(Control dropZone)
+    public void PickFile()
     {
         using var dlg = new OpenFileDialog
         {
             Filter = "Documents|*.pdf;*.txt;*.md;*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.tiff|All files|*.*",
             Title = "Select document to upload",
         };
-        if (dlg.ShowDialog() == DialogResult.OK)
+        if (dlg.ShowDialog(FindForm()) == DialogResult.OK)
+            SetSelectedFile(dlg.FileName);
+    }
+
+    public void SetSelectedFile(string path)
+    {
+        _selectedFile = path;
+        try
         {
-            _selectedFile = dlg.FileName;
-            _fileInfoLabel.Text = $"Selected: {Path.GetFileName(_selectedFile)} ({new FileInfo(_selectedFile).Length / 1024} KB)";
-            dropZone.Invalidate();
+            _fileInfoLabel.Text = $"Selected: {Path.GetFileName(path)} ({new FileInfo(path).Length / 1024} KB)";
         }
+        catch
+        {
+            _fileInfoLabel.Text = $"Selected: {Path.GetFileName(path)}";
+        }
+        _dropZone.Invalidate();
     }
 
     private async Task UploadAsync()
