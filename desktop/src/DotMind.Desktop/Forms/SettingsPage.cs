@@ -1,0 +1,175 @@
+using DotMind.Desktop.Services;
+
+namespace DotMind.Desktop.Forms;
+
+public sealed class SettingsPage : UserControl
+{
+    private readonly DotMindApiClient _api;
+    private readonly AppStateService _state;
+    private readonly TextBox _backendUrlBox;
+    private readonly ListView _integrationsListView;
+    private readonly CheckBox _offlineCheck;
+    private readonly CheckBox _cloudSyncCheck;
+    private readonly Label _statusLabel;
+
+    public SettingsPage(DotMindApiClient api, AppStateService state)
+    {
+        _api = api;
+        _state = state;
+        Padding = new Padding(32);
+        AutoScroll = true;
+
+        var title = new Label
+        {
+            Text = "Settings",
+            Font = new Font("Segoe UI", 18f, FontStyle.Bold),
+            ForeColor = Color.FromArgb(0x0E, 0x0B, 0x1F),
+            Dock = DockStyle.Top,
+            Height = 48,
+        };
+        Controls.Add(title);
+
+        // Backend URL
+        Controls.Add(new Label { Text = "Backend URL:", Dock = DockStyle.Top, Height = 24, Font = new Font("Segoe UI", 10f, FontStyle.Bold) });
+        _backendUrlBox = new TextBox
+        {
+            Text = _api.BaseAddress.ToString(),
+            Dock = DockStyle.Top,
+            Height = 28,
+            ReadOnly = true,
+            Font = new Font("Segoe UI", 10f),
+            BackColor = Color.FromArgb(0xF0, 0xEE, 0xF8),
+        };
+        Controls.Add(_backendUrlBox);
+
+        // Integrations
+        Controls.Add(new Label
+        {
+            Text = "Integrations:",
+            Dock = DockStyle.Top,
+            Height = 32,
+            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+            Padding = new Padding(0, 12, 0, 0),
+        });
+
+        _integrationsListView = new ListView
+        {
+            Dock = DockStyle.Top,
+            Height = 120,
+            View = View.Details,
+            FullRowSelect = true,
+            GridLines = true,
+            Font = new Font("Segoe UI", 9f),
+            BorderStyle = BorderStyle.FixedSingle,
+            BackColor = Color.White,
+        };
+        _integrationsListView.Columns.Add("Service", 120);
+        _integrationsListView.Columns.Add("Name", 150);
+        _integrationsListView.Columns.Add("Status", 100);
+        Controls.Add(_integrationsListView);
+
+        // Toggles
+        var togglePanel = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            Height = 50,
+            WrapContents = false,
+            Padding = new Padding(0, 12, 0, 4),
+        };
+        _offlineCheck = new CheckBox { Text = "Offline Mode", Width = 130, Height = 28 };
+        _cloudSyncCheck = new CheckBox { Text = "Cloud Sync", Width = 130, Height = 28 };
+        togglePanel.Controls.AddRange([_offlineCheck, _cloudSyncCheck]);
+        Controls.Add(togglePanel);
+
+        // Buttons
+        var btnPanel = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 50, WrapContents = false, Padding = new Padding(0, 4, 0, 4) };
+
+        var refreshBtn = new Button
+        {
+            Text = "Refresh",
+            Width = 120,
+            Height = 40,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Color.FromArgb(0x5B, 0xB8, 0xF5),
+            ForeColor = Color.White,
+            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+            Cursor = Cursors.Hand,
+            Margin = new Padding(0, 0, 8, 0),
+        };
+        refreshBtn.FlatAppearance.BorderSize = 0;
+        refreshBtn.Click += async (_, _) => await RefreshAsync();
+        btnPanel.Controls.Add(refreshBtn);
+
+        var saveBtn = new Button
+        {
+            Text = "Save",
+            Width = 120,
+            Height = 40,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Color.FromArgb(0x6E, 0x48, 0xF0),
+            ForeColor = Color.White,
+            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+            Cursor = Cursors.Hand,
+        };
+        saveBtn.FlatAppearance.BorderSize = 0;
+        saveBtn.Click += async (_, _) => await SaveAsync();
+        btnPanel.Controls.Add(saveBtn);
+
+        Controls.Add(btnPanel);
+
+        _statusLabel = new Label
+        {
+            Text = "",
+            Dock = DockStyle.Top,
+            Height = 28,
+            Font = new Font("Segoe UI", 9f),
+            ForeColor = Color.FromArgb(0x22, 0xC5, 0x5E),
+        };
+        Controls.Add(_statusLabel);
+
+        Load += async (_, _) => await RefreshAsync();
+    }
+
+    private async Task RefreshAsync()
+    {
+        _integrationsListView.Items.Clear();
+        try
+        {
+            var health = _state.BackendHealth ?? await _api.GetHealthAsync();
+            if (health is null) { _statusLabel.Text = "Backend offline."; _statusLabel.ForeColor = Color.Orange; return; }
+
+            var i = health.Integrations;
+            _integrationsListView.Items.Add(new ListViewItem(["AI", i.Ai.Name, i.Ai.Live ? "Live" : "Stub"]));
+            _integrationsListView.Items.Add(new ListViewItem(["OCR", i.Ocr.Name, i.Ocr.Live ? "Live" : "Stub"]));
+            _integrationsListView.Items.Add(new ListViewItem(["Braille", i.Braille.Engine, i.Braille.Live ? "Live" : "Stub"]));
+
+            var settings = await _api.GetSettingsAsync();
+            if (settings is not null)
+            {
+                _offlineCheck.Checked = settings.OfflineMode;
+                _cloudSyncCheck.Checked = settings.CloudSync;
+            }
+
+            _statusLabel.Text = $"Backend v{health.Version} ({health.Env})";
+            _statusLabel.ForeColor = Color.FromArgb(0x22, 0xC5, 0x5E);
+        }
+        catch { _statusLabel.Text = "Backend unreachable."; _statusLabel.ForeColor = Color.Orange; }
+    }
+
+    private async Task SaveAsync()
+    {
+        try
+        {
+            await _api.UpdateSettingsAsync(new DotMind.Core.UserSettingsUpdate(
+                OfflineMode: _offlineCheck.Checked,
+                CloudSync: _cloudSyncCheck.Checked));
+            _statusLabel.Text = "Settings saved!";
+            _statusLabel.ForeColor = Color.FromArgb(0x22, 0xC5, 0x5E);
+        }
+        catch (Exception ex)
+        {
+            _statusLabel.Text = $"Save failed: {ex.Message}";
+            _statusLabel.ForeColor = Color.FromArgb(0xEF, 0x44, 0x44);
+        }
+    }
+}
