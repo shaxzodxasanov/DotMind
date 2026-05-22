@@ -74,10 +74,14 @@ public sealed class DashboardPage : UserControl
         {
             Dock = DockStyle.Fill,
             Orientation = Orientation.Vertical,
-            SplitterDistance = 400,
-            Panel1MinSize = 200,
-            Panel2MinSize = 200,
+            Panel1MinSize = 100,
+            Panel2MinSize = 100,
             BorderStyle = BorderStyle.None,
+        };
+        listsPanel.SizeChanged += (_, _) =>
+        {
+            if (listsPanel.Width > 400)
+                try { listsPanel.SplitterDistance = listsPanel.Width / 2; } catch { }
         };
 
         _docsListView = CreateListView("Recent Documents", ["Filename", "Language", "Size", "Uploaded"], listsPanel.Panel1);
