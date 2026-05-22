@@ -42,7 +42,7 @@ def test_translate_handles_uzbek_cyrillic(service: BrailleService) -> None:
 
 def test_translate_english_grade_1(service: BrailleService) -> None:
     result = service.translate("hello world", language="en-us-g1")
-    assert result.cell_count >= 11  # 10 letters + space
+    assert result.cell_count >= 10  # 10 letters (space is not a Braille cell)
 
 
 def test_translate_empty_text(service: BrailleService) -> None:

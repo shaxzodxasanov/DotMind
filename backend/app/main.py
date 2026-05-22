@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
-from app.db import Base, engine
+from app.db import Base, get_engine
 from app.routers import (
     analyze,
     braille,
@@ -36,7 +36,7 @@ async def lifespan(app: FastAPI):
     # Best-effort: create tables on first boot for the scaffold. Production
     # should rely on `alembic upgrade head` from the README quick-start instead.
     try:
-        async with engine.begin() as conn:
+        async with get_engine().begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
     except Exception as exc:  # noqa: BLE001
         log.warning("Could not create tables at boot (DB unreachable?): %s", exc)

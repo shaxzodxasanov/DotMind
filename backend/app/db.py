@@ -25,11 +25,29 @@ def _make_async_url(url: str) -> str:
     return url
 
 
-_settings = get_settings()
-engine = create_async_engine(_make_async_url(_settings.database_url), echo=False, future=True)
-SessionLocal = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+_engine = None
+_session_factory = None
+
+
+def get_engine():
+    global _engine
+    if _engine is None:
+        _settings = get_settings()
+        _engine = create_async_engine(
+            _make_async_url(_settings.database_url), echo=False, future=True
+        )
+    return _engine
+
+
+def _get_session_factory():
+    global _session_factory
+    if _session_factory is None:
+        _session_factory = async_sessionmaker(
+            get_engine(), expire_on_commit=False, class_=AsyncSession
+        )
+    return _session_factory
 
 
 async def get_session() -> AsyncGenerator[AsyncSession, None]:
-    async with SessionLocal() as session:
+    async with _get_session_factory()() as session:
         yield session
