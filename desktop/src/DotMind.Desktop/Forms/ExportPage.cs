@@ -1,3 +1,4 @@
+using DotMind.Core;
 using DotMind.Desktop.Services;
 
 namespace DotMind.Desktop.Forms;
@@ -95,28 +96,43 @@ public sealed class ExportPage : UserControl
 
     private async Task ExportAsync()
     {
-        var job = _state.ActiveJob;
-        if (job is null)
+        if (_formatList.SelectedIndex < 0) return;
+        var format = Formats[_formatList.SelectedIndex].Value;
+
+        var doc = _state.ActiveDocument;
+        if (doc is null)
         {
-            _statusLabel.Text = "No processed job available. Run the pipeline first.";
-            _statusLabel.ForeColor = Color.Orange;
+            SetStatus("Open a file first (Ctrl+O).", Color.Orange);
             return;
         }
 
-        if (_formatList.SelectedIndex < 0) return;
-        var format = Formats[_formatList.SelectedIndex].Value;
+        // Auto-run OCR pipeline if we don't yet have a successful job for the
+        // currently-loaded document. Without this, Export would silently emit
+        // empty content (or stale output from a previous document).
+        var job = _state.ActiveJob;
+        if (job is null || job.DocumentId != doc.Id || job.Status != "done")
+        {
+            SetStatus("Running OCR pipeline…", Color.FromArgb(0x6E, 0x48, 0xF0));
+            job = await RunPipelineWithDefaultsAsync(doc.Id);
+            if (job is null || job.Status != "done")
+            {
+                SetStatus($"OCR failed: {job?.Error ?? "no result"}", Color.FromArgb(0xEF, 0x44, 0x44));
+                return;
+            }
+            _state.ActiveJob = job;
+            _state.NotifyChanged();
+        }
 
         using var dlg = new SaveFileDialog
         {
             Title = "Save exported file",
-            FileName = $"dotmind-export.{format}",
+            FileName = $"{Path.GetFileNameWithoutExtension(doc.Filename)}.{format}",
             Filter = $"{format.ToUpperInvariant()} files|*.{format}|All files|*.*",
         };
 
-        if (dlg.ShowDialog() != DialogResult.OK) return;
+        if (dlg.ShowDialog(FindForm()) != DialogResult.OK) return;
 
-        _statusLabel.Text = "Exporting...";
-        _statusLabel.ForeColor = Color.FromArgb(0x6E, 0x48, 0xF0);
+        SetStatus("Exporting…", Color.FromArgb(0x6E, 0x48, 0xF0));
 
         try
         {
@@ -124,13 +140,40 @@ public sealed class ExportPage : UserControl
             await using var fileStream = File.Create(dlg.FileName);
             await stream.CopyToAsync(fileStream);
 
-            _statusLabel.Text = $"Saved to: {dlg.FileName}";
-            _statusLabel.ForeColor = Color.FromArgb(0x22, 0xC5, 0x5E);
+            SetStatus($"Saved to: {dlg.FileName}", Color.FromArgb(0x22, 0xC5, 0x5E));
         }
         catch (Exception ex)
         {
-            _statusLabel.Text = $"Export failed: {ex.Message}";
-            _statusLabel.ForeColor = Color.FromArgb(0xEF, 0x44, 0x44);
+            SetStatus($"Export failed: {ex.Message}", Color.FromArgb(0xEF, 0x44, 0x44));
         }
+    }
+
+    private async Task<BrailleJobRead?> RunPipelineWithDefaultsAsync(Guid documentId)
+    {
+        var settings = await _api.GetSettingsAsync();
+        var language = settings?.DefaultLanguage ?? "uz-latn";
+        var grade = settings?.DefaultGrade ?? 1;
+
+        var req = new PipelineRunRequest(
+            Language: language,
+            Grade: grade,
+            RunAiClean: true,
+            DetectFormulas: true,
+            DetectTables: true);
+
+        try
+        {
+            return await _api.RunPipelineAsync(documentId, req);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private void SetStatus(string text, Color color)
+    {
+        _statusLabel.Text = text;
+        _statusLabel.ForeColor = color;
     }
 }

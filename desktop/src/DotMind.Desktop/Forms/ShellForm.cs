@@ -14,6 +14,7 @@ public sealed class ShellForm : Form
     private readonly Label _titleLabel;
     private readonly Label _statusLabel;
     private readonly Panel _statusDot;
+    private readonly Label _activeDocLabel;
     private readonly MenuStrip _menu;
 
     // Navigation
@@ -37,11 +38,11 @@ public sealed class ShellForm : Form
         BackColor = Color.White;
         Font = new Font("Segoe UI", 10f);
         KeyPreview = true;
+        AllowDrop = true;
 
         _entries =
         [
             new("Dashboard",      typeof(DashboardPage),       Keys.Control | Keys.D1, "Ctrl+1"),
-            new("Upload",         typeof(UploadPage),          Keys.Control | Keys.U,  "Ctrl+U"),
             new("Processing",     typeof(OcrProcessingPage),   Keys.Control | Keys.R,  "Ctrl+R"),
             new("Braille Reader", typeof(BrailleReaderPage),   Keys.Control | Keys.B,  "Ctrl+B"),
             new("Image Describe", typeof(ImageDescribePage),   Keys.Control | Keys.I,  "Ctrl+I"),
@@ -52,7 +53,7 @@ public sealed class ShellForm : Form
             new("Settings",       typeof(SettingsPage),        Keys.Control | Keys.Oemcomma, "Ctrl+,"),
         ];
 
-        // --- Menu strip (file dialog + view + help) ---
+        // --- Menu strip ---
         _menu = BuildMenu();
         MainMenuStrip = _menu;
         Controls.Add(_menu);
@@ -72,11 +73,39 @@ public sealed class ShellForm : Form
             ForeColor = Color.White,
             Font = new Font("Segoe UI", 18f, FontStyle.Bold),
             Dock = DockStyle.Top,
-            Height = 60,
+            Height = 56,
             TextAlign = ContentAlignment.MiddleCenter,
             Padding = new Padding(0, 8, 0, 0),
         };
         _sidebar.Controls.Add(_titleLabel);
+
+        // Active document indicator
+        var docPanel = new Panel
+        {
+            Dock = DockStyle.Top,
+            Height = 56,
+            Padding = new Padding(12, 4, 12, 4),
+        };
+        docPanel.Controls.Add(new Label
+        {
+            Text = "Current document",
+            ForeColor = Color.FromArgb(0x77, 0x77, 0x99),
+            Font = new Font("Segoe UI", 8f, FontStyle.Bold),
+            Dock = DockStyle.Top,
+            Height = 18,
+            TextAlign = ContentAlignment.MiddleLeft,
+        });
+        _activeDocLabel = new Label
+        {
+            Text = "(none) - Ctrl+O to open",
+            ForeColor = Color.FromArgb(0xDD, 0xDD, 0xEE),
+            Font = new Font("Segoe UI", 9f),
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleLeft,
+            AutoEllipsis = true,
+        };
+        docPanel.Controls.Add(_activeDocLabel);
+        _sidebar.Controls.Add(docPanel);
 
         // Status indicator
         var statusPanel = new Panel { Dock = DockStyle.Top, Height = 30, Padding = new Padding(16, 4, 8, 4) };
@@ -128,7 +157,6 @@ public sealed class ShellForm : Form
             btn.FlatAppearance.BorderSize = 0;
             btn.FlatAppearance.MouseOverBackColor = Color.FromArgb(0x1E, 0x1B, 0x3F);
 
-            // Right-aligned shortcut hint
             var hint = new Label
             {
                 Text = entry.ShortcutLabel,
@@ -154,17 +182,39 @@ public sealed class ShellForm : Form
             Dock = DockStyle.Fill,
             BackColor = Color.FromArgb(0xF6, 0xF4, 0xFE),
             Padding = new Padding(0),
+            AllowDrop = true,
         };
         Controls.Add(_contentPanel);
+
+        // Drag-drop: dropping a file anywhere on the shell acts like Ctrl+O.
+        WireDragDrop(this);
+        WireDragDrop(_contentPanel);
 
         Shown += async (_, _) =>
         {
             ShowDashboard();
+            UpdateActiveDocLabel();
             await CheckHealthAsync();
         };
 
-        // Hotkeys
+        _state.StateChanged += UpdateActiveDocLabel;
+
         KeyDown += OnShellKeyDown;
+    }
+
+    private void WireDragDrop(Control c)
+    {
+        c.AllowDrop = true;
+        c.DragEnter += (_, e) =>
+        {
+            if (e.Data?.GetDataPresent(DataFormats.FileDrop) == true)
+                e.Effect = DragDropEffects.Copy;
+        };
+        c.DragDrop += async (_, e) =>
+        {
+            if (e.Data?.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
+                await UploadFileAsync(files[0]);
+        };
     }
 
     private MenuStrip BuildMenu()
@@ -177,31 +227,16 @@ public sealed class ShellForm : Form
 
         // File
         var fileMenu = new ToolStripMenuItem("&File");
-        var openItem = new ToolStripMenuItem("&Open file…", null, (_, _) => OpenFileAndUpload())
+        fileMenu.DropDownItems.Add(new ToolStripMenuItem("&Open file…", null, (_, _) => OpenFileAndUpload())
         {
             ShortcutKeys = Keys.Control | Keys.O,
             ShowShortcutKeys = true,
-        };
-        var uploadItem = new ToolStripMenuItem("&Upload window", null, (_, _) => OpenFeature(typeof(UploadPage)))
-        {
-            ShortcutKeys = Keys.Control | Keys.U,
-            ShowShortcutKeys = true,
-        };
-        var exitItem = new ToolStripMenuItem("E&xit", null, (_, _) => Close())
-        {
-            ShortcutKeys = Keys.Alt | Keys.F4,
-            ShowShortcutKeys = false,
-        };
-        fileMenu.DropDownItems.AddRange(new ToolStripItem[]
-        {
-            openItem,
-            uploadItem,
-            new ToolStripSeparator(),
-            exitItem,
         });
+        fileMenu.DropDownItems.Add(new ToolStripSeparator());
+        fileMenu.DropDownItems.Add(new ToolStripMenuItem("E&xit", null, (_, _) => Close()));
         menu.Items.Add(fileMenu);
 
-        // View — every feature
+        // View
         var viewMenu = new ToolStripMenuItem("&View");
         foreach (var entry in _entries)
         {
@@ -243,7 +278,6 @@ public sealed class ShellForm : Form
 
     private void OnShellKeyDown(object? sender, KeyEventArgs e)
     {
-        // Numeric quick-nav (Ctrl+1..9) — opens whatever the entry at that index is.
         if (e.Control && !e.Alt && !e.Shift && e.KeyCode >= Keys.D1 && e.KeyCode <= Keys.D9)
         {
             var idx = e.KeyCode - Keys.D1;
@@ -296,7 +330,6 @@ public sealed class ShellForm : Form
 
     private void OpenFeature(Type pageType)
     {
-        // Refocus if already open
         if (_openWindows.TryGetValue(pageType, out var existing) && !existing.IsDisposed)
         {
             if (existing.WindowState == FormWindowState.Minimized)
@@ -337,15 +370,55 @@ public sealed class ShellForm : Form
         using var dlg = new OpenFileDialog
         {
             Filter = "Documents|*.pdf;*.txt;*.md;*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.tiff|All files|*.*",
-            Title = "Open file to upload",
+            Title = "Open file",
         };
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        _ = UploadFileAsync(dlg.FileName);
+    }
 
-        OpenFeature(typeof(UploadPage));
-        if (_openWindows.TryGetValue(typeof(UploadPage), out var win) &&
-            win.Content is UploadPage page)
+    private async Task UploadFileAsync(string path)
+    {
+        SetStatus($"Uploading {Path.GetFileName(path)}…", Color.FromArgb(0x6E, 0x48, 0xF0));
+        try
         {
-            page.SetSelectedFile(dlg.FileName);
+            var resp = await _api.UploadDocumentAsync(path);
+            if (resp is null)
+            {
+                SetStatus("Upload failed", Color.FromArgb(0xEF, 0x44, 0x44));
+                return;
+            }
+
+            var doc = new DotMind.Core.DocumentRead(
+                resp.Id, resp.Filename, resp.MimeType, resp.SizeBytes,
+                null, null, DateTime.UtcNow);
+            _state.SetActiveDocument(doc);
+            SetStatus($"Loaded: {resp.Filename}", Color.FromArgb(0x22, 0xC5, 0x5E));
+        }
+        catch (Exception ex)
+        {
+            SetStatus($"Upload failed: {ex.Message}", Color.FromArgb(0xEF, 0x44, 0x44));
+        }
+    }
+
+    private void SetStatus(string text, Color color)
+    {
+        _statusLabel.Text = text;
+        _statusLabel.ForeColor = color;
+        _statusDot.BackColor = color;
+        _statusDot.Invalidate();
+    }
+
+    private void UpdateActiveDocLabel()
+    {
+        if (_state.ActiveDocument is { } doc)
+        {
+            _activeDocLabel.Text = doc.Filename;
+            _activeDocLabel.ForeColor = Color.FromArgb(0xFF, 0xFF, 0xFF);
+        }
+        else
+        {
+            _activeDocLabel.Text = "(none) - Ctrl+O to open";
+            _activeDocLabel.ForeColor = Color.FromArgb(0xDD, 0xDD, 0xEE);
         }
     }
 
@@ -362,7 +435,7 @@ public sealed class ShellForm : Form
     {
         var lines = new List<string>
         {
-            "Ctrl+O          Open file (then upload)",
+            "Ctrl+O          Open file (upload immediately)",
             "Ctrl+W          Close all feature windows",
             "F2              This dialog",
             "",
@@ -373,11 +446,13 @@ public sealed class ShellForm : Form
         lines.Add("");
         lines.Add("Ctrl+1..9       Quick-nav to sidebar item N");
         lines.Add("Esc             Close current feature window");
+        lines.Add("");
+        lines.Add("You can also drag a file onto the window to open it.");
 
         using var dlg = new Form
         {
             Text = "Keyboard shortcuts",
-            Size = new Size(420, 460),
+            Size = new Size(420, 480),
             StartPosition = FormStartPosition.CenterParent,
             MinimizeBox = false,
             MaximizeBox = false,
@@ -413,15 +488,11 @@ public sealed class ShellForm : Form
         {
             var health = await _api.GetHealthAsync();
             _state.BackendHealth = health;
-            _statusDot.BackColor = Color.FromArgb(0x22, 0xC5, 0x5E);
-            _statusLabel.Text = "Local engine ready";
-            _statusLabel.ForeColor = Color.FromArgb(0x22, 0xC5, 0x5E);
+            SetStatus("Local engine ready", Color.FromArgb(0x22, 0xC5, 0x5E));
         }
         catch
         {
-            _statusDot.BackColor = Color.FromArgb(0xF5, 0x9E, 0x0B);
-            _statusLabel.Text = "Engine degraded";
-            _statusLabel.ForeColor = Color.FromArgb(0xF5, 0x9E, 0x0B);
+            SetStatus("Engine degraded", Color.FromArgb(0xF5, 0x9E, 0x0B));
         }
     }
 }

@@ -23,7 +23,6 @@ internal static class Program
         // Forms
         services.AddTransient<ShellForm>();
         services.AddTransient<DashboardPage>();
-        services.AddTransient<UploadPage>();
         services.AddTransient<OcrProcessingPage>();
         services.AddTransient<BrailleReaderPage>();
         services.AddTransient<ImageDescribePage>();
