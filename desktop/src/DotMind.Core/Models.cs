@@ -1,5 +1,6 @@
 // DotMind shared DTOs. Mirror the FastAPI Pydantic schemas. Kept deliberately
 // thin — every model maps directly to a JSON shape returned by the backend.
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace DotMind.Core;

@@ -1,6 +1,6 @@
-// Shell window. Wires NavigationView to a DI-backed page provider and lands on
-// the Dashboard on first load.
+using System.Windows;
 using DotMind.Desktop.ViewModels;
+using Wpf.Ui;
 using Wpf.Ui.Controls;
 
 namespace DotMind.Desktop.Views;
@@ -12,7 +12,7 @@ public partial class Shell : FluentWindow
         DataContext = viewModel;
         InitializeComponent();
 
-        RootNavigation.SetPageProviderService(new PageService(App.AppHost.Services));
+        RootNavigation.SetPageService(new PageService(App.AppHost.Services));
 
         Loaded += async (_, _) =>
         {
@@ -22,7 +22,8 @@ public partial class Shell : FluentWindow
     }
 }
 
-internal sealed class PageService(IServiceProvider sp) : INavigationViewPageProvider
+internal sealed class PageService(IServiceProvider sp) : IPageService
 {
-    public object? GetPage(Type pageType) => sp.GetService(pageType);
+    public T? GetPage<T>() where T : class => sp.GetService(typeof(T)) as T;
+    public FrameworkElement? GetPage(Type pageType) => sp.GetService(pageType) as FrameworkElement;
 }
