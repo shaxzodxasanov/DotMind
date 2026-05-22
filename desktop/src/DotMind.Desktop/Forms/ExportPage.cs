@@ -4,7 +4,7 @@ namespace DotMind.Desktop.Forms;
 
 public sealed class ExportPage : UserControl
 {
-    private readonly DotMindApiClient _api;
+    private readonly LocalEngine _api;
     private readonly AppStateService _state;
     private readonly ListBox _formatList;
     private readonly Label _statusLabel;
@@ -19,7 +19,7 @@ public sealed class ExportPage : UserControl
         ("MP3  (Audio)", "mp3"),
     ];
 
-    public ExportPage(DotMindApiClient api, AppStateService state)
+    public ExportPage(LocalEngine api, AppStateService state)
     {
         _api = api;
         _state = state;

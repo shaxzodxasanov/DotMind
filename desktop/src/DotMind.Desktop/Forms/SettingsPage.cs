@@ -4,15 +4,15 @@ namespace DotMind.Desktop.Forms;
 
 public sealed class SettingsPage : UserControl
 {
-    private readonly DotMindApiClient _api;
+    private readonly LocalEngine _api;
     private readonly AppStateService _state;
-    private readonly TextBox _backendUrlBox;
+    private readonly TextBox _dataDirBox;
     private readonly ListView _integrationsListView;
     private readonly CheckBox _offlineCheck;
     private readonly CheckBox _cloudSyncCheck;
     private readonly Label _statusLabel;
 
-    public SettingsPage(DotMindApiClient api, AppStateService state)
+    public SettingsPage(LocalEngine api, AppStateService state)
     {
         _api = api;
         _state = state;
@@ -29,23 +29,23 @@ public sealed class SettingsPage : UserControl
         };
         Controls.Add(title);
 
-        // Backend URL
-        Controls.Add(new Label { Text = "Backend URL:", Dock = DockStyle.Top, Height = 24, Font = new Font("Segoe UI", 10f, FontStyle.Bold) });
-        _backendUrlBox = new TextBox
+        // Data folder
+        Controls.Add(new Label { Text = "Local data folder:", Dock = DockStyle.Top, Height = 24, Font = new Font("Segoe UI", 10f, FontStyle.Bold) });
+        _dataDirBox = new TextBox
         {
-            Text = _api.BaseAddress.ToString(),
+            Text = _api.DataDir,
             Dock = DockStyle.Top,
             Height = 28,
             ReadOnly = true,
             Font = new Font("Segoe UI", 10f),
             BackColor = Color.FromArgb(0xF0, 0xEE, 0xF8),
         };
-        Controls.Add(_backendUrlBox);
+        Controls.Add(_dataDirBox);
 
         // Integrations
         Controls.Add(new Label
         {
-            Text = "Integrations:",
+            Text = "Local engines:",
             Dock = DockStyle.Top,
             Height = 32,
             Font = new Font("Segoe UI", 10f, FontStyle.Bold),
@@ -64,7 +64,7 @@ public sealed class SettingsPage : UserControl
             BackColor = Color.White,
         };
         _integrationsListView.Columns.Add("Service", 120);
-        _integrationsListView.Columns.Add("Name", 150);
+        _integrationsListView.Columns.Add("Engine", 200);
         _integrationsListView.Columns.Add("Status", 100);
         Controls.Add(_integrationsListView);
 
@@ -115,6 +115,26 @@ public sealed class SettingsPage : UserControl
         saveBtn.Click += async (_, _) => await SaveAsync();
         btnPanel.Controls.Add(saveBtn);
 
+        var openBtn = new Button
+        {
+            Text = "Open folder",
+            Width = 120,
+            Height = 40,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Color.FromArgb(0x44, 0x44, 0x66),
+            ForeColor = Color.White,
+            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+            Cursor = Cursors.Hand,
+            Margin = new Padding(8, 0, 0, 0),
+        };
+        openBtn.FlatAppearance.BorderSize = 0;
+        openBtn.Click += (_, _) =>
+        {
+            try { System.Diagnostics.Process.Start("explorer.exe", _api.DataDir); }
+            catch { /* ignore */ }
+        };
+        btnPanel.Controls.Add(openBtn);
+
         Controls.Add(btnPanel);
 
         _statusLabel = new Label
@@ -136,7 +156,7 @@ public sealed class SettingsPage : UserControl
         try
         {
             var health = _state.BackendHealth ?? await _api.GetHealthAsync();
-            if (health is null) { _statusLabel.Text = "Backend offline."; _statusLabel.ForeColor = Color.Orange; return; }
+            if (health is null) { _statusLabel.Text = "Engine unavailable."; _statusLabel.ForeColor = Color.Orange; return; }
 
             var i = health.Integrations;
             _integrationsListView.Items.Add(new ListViewItem(["AI", i.Ai.Name, i.Ai.Live ? "Live" : "Stub"]));
@@ -150,10 +170,10 @@ public sealed class SettingsPage : UserControl
                 _cloudSyncCheck.Checked = settings.CloudSync;
             }
 
-            _statusLabel.Text = $"Backend v{health.Version} ({health.Env})";
+            _statusLabel.Text = $"DotMind {health.Version} ({health.Env})";
             _statusLabel.ForeColor = Color.FromArgb(0x22, 0xC5, 0x5E);
         }
-        catch { _statusLabel.Text = "Backend unreachable."; _statusLabel.ForeColor = Color.Orange; }
+        catch (Exception ex) { _statusLabel.Text = $"Refresh failed: {ex.Message}"; _statusLabel.ForeColor = Color.Orange; }
     }
 
     private async Task SaveAsync()

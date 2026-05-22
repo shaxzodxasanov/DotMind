@@ -5,7 +5,7 @@ namespace DotMind.Desktop.Forms;
 
 public sealed class OcrProcessingPage : UserControl
 {
-    private readonly DotMindApiClient _api;
+    private readonly LocalEngine _api;
     private readonly AppStateService _state;
     private readonly ComboBox _langCombo;
     private readonly NumericUpDown _gradeNum;
@@ -15,7 +15,7 @@ public sealed class OcrProcessingPage : UserControl
     private readonly TextBox _logBox;
     private readonly Label _statusLabel;
 
-    public OcrProcessingPage(DotMindApiClient api, AppStateService state)
+    public OcrProcessingPage(LocalEngine api, AppStateService state)
     {
         _api = api;
         _state = state;

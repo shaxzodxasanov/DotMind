@@ -4,13 +4,13 @@ namespace DotMind.Desktop.Forms;
 
 public sealed class UploadPage : UserControl
 {
-    private readonly DotMindApiClient _api;
+    private readonly LocalEngine _api;
     private readonly AppStateService _state;
     private readonly Label _statusLabel;
     private readonly Label _fileInfoLabel;
     private string? _selectedFile;
 
-    public UploadPage(DotMindApiClient api, AppStateService state)
+    public UploadPage(LocalEngine api, AppStateService state)
     {
         _api = api;
         _state = state;

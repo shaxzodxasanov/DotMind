@@ -6,7 +6,7 @@ namespace DotMind.Desktop.Forms;
 
 public sealed class BrailleReaderPage : UserControl
 {
-    private readonly DotMindApiClient _api;
+    private readonly LocalEngine _api;
     private readonly SpeechService _speech;
     private readonly TextBox _inputBox;
     private readonly ComboBox _langCombo;
@@ -15,7 +15,7 @@ public sealed class BrailleReaderPage : UserControl
     private readonly Label _infoLabel;
     private float _brailleFontSize = 36f;
 
-    public BrailleReaderPage(DotMindApiClient api, SpeechService speech)
+    public BrailleReaderPage(LocalEngine api, SpeechService speech)
     {
         _api = api;
         _speech = speech;

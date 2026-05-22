@@ -4,12 +4,12 @@ namespace DotMind.Desktop.Forms;
 
 public sealed class TablePage : UserControl
 {
-    private readonly DotMindApiClient _api;
+    private readonly LocalEngine _api;
     private readonly AppStateService _state;
     private readonly FlowLayoutPanel _tableCards;
     private readonly Label _statusLabel;
 
-    public TablePage(DotMindApiClient api, AppStateService state)
+    public TablePage(LocalEngine api, AppStateService state)
     {
         _api = api;
         _state = state;

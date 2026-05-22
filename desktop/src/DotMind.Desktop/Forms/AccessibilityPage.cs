@@ -5,7 +5,7 @@ namespace DotMind.Desktop.Forms;
 
 public sealed class AccessibilityPage : UserControl
 {
-    private readonly DotMindApiClient _api;
+    private readonly LocalEngine _api;
     private readonly TrackBar _fontScaleSlider;
     private readonly Label _fontScaleLabel;
     private readonly ComboBox _contrastCombo;
@@ -16,7 +16,7 @@ public sealed class AccessibilityPage : UserControl
     private readonly NumericUpDown _defaultGradeNum;
     private readonly Label _statusLabel;
 
-    public AccessibilityPage(DotMindApiClient api, SpeechService speech)
+    public AccessibilityPage(LocalEngine api, SpeechService speech)
     {
         _api = api;
         Padding = new Padding(32);
@@ -96,7 +96,7 @@ public sealed class AccessibilityPage : UserControl
 
         var loadBtn = new Button
         {
-            Text = "Load from Server",
+            Text = "Reload",
             Width = 150,
             Height = 40,
             FlatStyle = FlatStyle.Flat,
@@ -112,7 +112,7 @@ public sealed class AccessibilityPage : UserControl
 
         var saveBtn = new Button
         {
-            Text = "Save to Server",
+            Text = "Save",
             Width = 150,
             Height = 40,
             FlatStyle = FlatStyle.Flat,
@@ -145,7 +145,7 @@ public sealed class AccessibilityPage : UserControl
         try
         {
             var settings = await _api.GetSettingsAsync();
-            if (settings is null) { _statusLabel.Text = "Could not load settings."; return; }
+            if (settings is null) return;
 
             _fontScaleSlider.Value = Math.Clamp((int)(settings.FontScale * 10), 5, 30);
             _contrastCombo.SelectedItem = settings.ContrastMode ?? "Normal";
@@ -160,7 +160,7 @@ public sealed class AccessibilityPage : UserControl
             _statusLabel.Text = "Settings loaded.";
             _statusLabel.ForeColor = Color.FromArgb(0x22, 0xC5, 0x5E);
         }
-        catch { _statusLabel.Text = "Backend unreachable."; _statusLabel.ForeColor = Color.Orange; }
+        catch (Exception ex) { _statusLabel.Text = $"Load failed: {ex.Message}"; _statusLabel.ForeColor = Color.Orange; }
     }
 
     private async Task SaveAsync()

@@ -1,4 +1,3 @@
-using System.Text.Json;
 using DotMind.Desktop.Services;
 using DotMind.Desktop.Forms;
 using Microsoft.Extensions.DependencyInjection;
@@ -16,23 +15,8 @@ internal static class Program
 
         var services = new ServiceCollection();
 
-        // Read backend URL from appsettings.json
-        var backendUrl = "http://localhost:8000";
-        var appsettings = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
-        if (File.Exists(appsettings))
-        {
-            try
-            {
-                var json = JsonDocument.Parse(File.ReadAllText(appsettings));
-                if (json.RootElement.TryGetProperty("Backend", out var backend) &&
-                    backend.TryGetProperty("BaseUrl", out var url))
-                    backendUrl = url.GetString() ?? backendUrl;
-            }
-            catch { /* use default */ }
-        }
-
-        // Services
-        services.AddHttpClient<DotMindApiClient>(c => c.BaseAddress = new Uri(backendUrl));
+        // Local engine — no backend, everything runs in-process.
+        services.AddSingleton<LocalEngine>();
         services.AddSingleton<SpeechService>();
         services.AddSingleton<AppStateService>();
 

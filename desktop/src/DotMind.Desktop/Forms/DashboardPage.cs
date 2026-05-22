@@ -4,7 +4,7 @@ namespace DotMind.Desktop.Forms;
 
 public sealed class DashboardPage : UserControl
 {
-    private readonly DotMindApiClient _api;
+    private readonly LocalEngine _api;
     private readonly AppStateService _state;
     private readonly ListView _docsListView;
     private readonly ListView _jobsListView;
@@ -12,7 +12,7 @@ public sealed class DashboardPage : UserControl
     private readonly Label _jobCountLabel;
     private readonly Label _langCountLabel;
 
-    public DashboardPage(DotMindApiClient api, AppStateService state)
+    public DashboardPage(LocalEngine api, AppStateService state)
     {
         _api = api;
         _state = state;

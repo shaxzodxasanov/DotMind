@@ -4,7 +4,7 @@ namespace DotMind.Desktop.Forms;
 
 public sealed class ImageDescribePage : UserControl
 {
-    private readonly DotMindApiClient _api;
+    private readonly LocalEngine _api;
     private readonly SpeechService _speech;
     private readonly PictureBox _preview;
     private readonly TextBox _descriptionBox;
@@ -13,7 +13,7 @@ public sealed class ImageDescribePage : UserControl
     private readonly Label _statusLabel;
     private string? _selectedImage;
 
-    public ImageDescribePage(DotMindApiClient api, SpeechService speech)
+    public ImageDescribePage(LocalEngine api, SpeechService speech)
     {
         _api = api;
         _speech = speech;

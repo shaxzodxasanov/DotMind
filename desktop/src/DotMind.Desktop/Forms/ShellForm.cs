@@ -5,7 +5,7 @@ namespace DotMind.Desktop.Forms;
 
 public sealed class ShellForm : Form
 {
-    private readonly DotMindApiClient _api;
+    private readonly LocalEngine _api;
     private readonly AppStateService _state;
 
     // Layout
@@ -22,7 +22,7 @@ public sealed class ShellForm : Form
     private UserControl? _currentPage;
     private int _selectedIndex = -1;
 
-    public ShellForm(DotMindApiClient api, AppStateService state)
+    public ShellForm(LocalEngine api, AppStateService state)
     {
         _api = api;
         _state = state;
@@ -186,24 +186,15 @@ public sealed class ShellForm : Form
         {
             var health = await _api.GetHealthAsync();
             _state.BackendHealth = health;
-            if (health is not null)
-            {
-                _statusDot.BackColor = Color.FromArgb(0x22, 0xC5, 0x5E); // green
-                _statusLabel.Text = "Backend online";
-                _statusLabel.ForeColor = Color.FromArgb(0x22, 0xC5, 0x5E);
-            }
-            else
-            {
-                _statusDot.BackColor = Color.FromArgb(0xEF, 0x44, 0x44);
-                _statusLabel.Text = "Backend offline";
-                _statusLabel.ForeColor = Color.FromArgb(0xEF, 0x44, 0x44);
-            }
+            _statusDot.BackColor = Color.FromArgb(0x22, 0xC5, 0x5E); // green
+            _statusLabel.Text = "Local engine ready";
+            _statusLabel.ForeColor = Color.FromArgb(0x22, 0xC5, 0x5E);
         }
         catch
         {
-            _statusDot.BackColor = Color.FromArgb(0xEF, 0x44, 0x44);
-            _statusLabel.Text = "Backend offline";
-            _statusLabel.ForeColor = Color.FromArgb(0xEF, 0x44, 0x44);
+            _statusDot.BackColor = Color.FromArgb(0xF5, 0x9E, 0x0B);
+            _statusLabel.Text = "Engine degraded";
+            _statusLabel.ForeColor = Color.FromArgb(0xF5, 0x9E, 0x0B);
         }
     }
 }
