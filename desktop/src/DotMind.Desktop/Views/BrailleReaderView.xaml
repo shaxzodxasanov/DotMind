@@ -1,0 +1,119 @@
+<Page x:Class="DotMind.Desktop.Views.BrailleReaderView"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:controls="clr-namespace:DotMind.Desktop.Controls"
+      xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+      Title="Braille Reader"
+      Background="{DynamicResource SurfaceLight}">
+
+    <Grid Margin="32">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0" Margin="0,0,0,20">
+            <TextBlock Style="{StaticResource TextTitle}" Text="Braille reader" />
+            <TextBlock Margin="0,8,0,0"
+                       Style="{StaticResource TextBodyLarge}"
+                       Text="Type or paste text on the left to translate live, or view the result of the last pipeline run." />
+        </StackPanel>
+
+        <!--  Quick translate row  -->
+        <controls:RoundedCard Grid.Row="1" Margin="0,0,0,16">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <ui:TextBox Grid.Column="0"
+                            Margin="0,0,12,0"
+                            AutomationProperties.Name="Text to translate"
+                            PlaceholderText="Type something to translate…"
+                            Text="{Binding TextInput, UpdateSourceTrigger=PropertyChanged}" />
+                <ComboBox Grid.Column="1"
+                          Margin="0,0,12,0"
+                          MinWidth="140"
+                          AutomationProperties.Name="Language"
+                          ItemsSource="{Binding Languages}"
+                          SelectedItem="{Binding Language}" />
+                <ui:Button Grid.Column="2"
+                           Appearance="Primary"
+                           AutomationProperties.Name="Translate to Braille"
+                           Command="{Binding TranslateCommand}"
+                           Content="Translate"
+                           Icon="{ui:SymbolIcon ArrowRight24}" />
+            </Grid>
+        </controls:RoundedCard>
+
+        <!--  Braille text + dot preview  -->
+        <controls:RoundedCard Grid.Row="2" PaddingThickness="32">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <StackPanel Grid.Row="0" Margin="0,0,0,16" Orientation="Horizontal">
+                    <ui:SymbolIcon Margin="0,0,8,0" Foreground="{DynamicResource BrandPurple}" Symbol="ReadingList24" />
+                    <TextBlock Style="{StaticResource TextSubtitle}" Text="Unicode Braille" />
+                </StackPanel>
+
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <controls:BrailleTextBlock Margin="0,0,0,24"
+                                                   AlternativeText="{Binding AlternativeText}"
+                                                   Braille="{Binding BrailleText}"
+                                                   FontSize="{Binding CellSize}" />
+
+                        <TextBlock Margin="0,0,0,8" Style="{StaticResource TextCaption}" Text="TACTILE PREVIEW" />
+                        <controls:DotMatrixPreview Braille="{Binding BrailleText}"
+                                                   CellSize="{Binding CellSize}"
+                                                   DotBrush="{DynamicResource BrandPurple}"
+                                                   EmptyBrush="{DynamicResource BorderSoft}" />
+                    </StackPanel>
+                </ScrollViewer>
+            </Grid>
+        </controls:RoundedCard>
+
+        <!--  Toolbar  -->
+        <StackPanel Grid.Row="3"
+                    Margin="0,16,0,0"
+                    HorizontalAlignment="Center"
+                    Orientation="Horizontal">
+            <ui:Button Margin="4"
+                       Appearance="Secondary"
+                       AutomationProperties.Name="Decrease cell size"
+                       Command="{Binding SmallerCommand}"
+                       Content="A−"
+                       FontSize="14" />
+            <ui:Button Margin="4"
+                       Appearance="Secondary"
+                       AutomationProperties.Name="Increase cell size"
+                       Command="{Binding BiggerCommand}"
+                       Content="A+"
+                       FontSize="18" />
+            <ui:Button Margin="4"
+                       Appearance="Primary"
+                       AutomationProperties.Name="Read aloud"
+                       Command="{Binding SpeakCommand}"
+                       Content="Read aloud"
+                       Icon="{ui:SymbolIcon Speaker224}" />
+            <ui:Button Margin="4"
+                       Appearance="Caution"
+                       AutomationProperties.Name="Stop reading"
+                       Command="{Binding StopCommand}"
+                       Content="Stop" />
+        </StackPanel>
+
+        <TextBlock Grid.Row="4"
+                   Margin="0,12,0,0"
+                   HorizontalAlignment="Center"
+                   Style="{StaticResource TextCaption}"
+                   Text="{Binding StatusText}" />
+    </Grid>
+</Page>

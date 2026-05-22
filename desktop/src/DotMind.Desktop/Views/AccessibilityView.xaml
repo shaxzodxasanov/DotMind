@@ -1,0 +1,106 @@
+<Page x:Class="DotMind.Desktop.Views.AccessibilityView"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:controls="clr-namespace:DotMind.Desktop.Controls"
+      xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+      Title="Accessibility"
+      Background="{DynamicResource SurfaceLight}">
+
+    <ScrollViewer Padding="32" VerticalScrollBarVisibility="Auto">
+        <StackPanel MaxWidth="720">
+            <TextBlock Style="{StaticResource TextTitle}" Text="Accessibility" />
+            <TextBlock Margin="0,8,0,24"
+                       Style="{StaticResource TextBodyLarge}"
+                       Text="Configure DotMind for the way you read and hear best. These settings sync to the backend." />
+
+            <controls:RoundedCard Margin="0,0,0,16">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource TextSubtitle}" Text="Reading" />
+
+                    <TextBlock Margin="0,16,0,4" Style="{StaticResource TextCaption}" Text="FONT SCALE" />
+                    <StackPanel Orientation="Horizontal">
+                        <Slider Width="320"
+                                AutomationProperties.Name="Font scale"
+                                Maximum="2.0"
+                                Minimum="0.75"
+                                TickFrequency="0.25"
+                                Value="{Binding FontScale}" />
+                        <TextBlock Margin="12,0,0,0"
+                                   VerticalAlignment="Center"
+                                   FontWeight="SemiBold"
+                                   Text="{Binding FontScale, StringFormat={}{0:0.00}×}" />
+                    </StackPanel>
+
+                    <TextBlock Margin="0,16,0,4" Style="{StaticResource TextCaption}" Text="CONTRAST" />
+                    <ComboBox AutomationProperties.Name="Contrast mode"
+                              ItemsSource="{Binding ContrastModes}"
+                              SelectedItem="{Binding ContrastMode}" />
+
+                    <CheckBox Margin="0,16,0,0"
+                              AutomationProperties.Name="Reduce motion"
+                              Content="Reduce motion (disable transitions and gradients)"
+                              IsChecked="{Binding ReducedMotion}" />
+                </StackPanel>
+            </controls:RoundedCard>
+
+            <controls:RoundedCard Margin="0,0,0,16">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource TextSubtitle}" Text="Listening" />
+
+                    <TextBlock Margin="0,16,0,4" Style="{StaticResource TextCaption}" Text="VOICE SPEED" />
+                    <StackPanel Orientation="Horizontal">
+                        <Slider Width="320"
+                                AutomationProperties.Name="Voice speed"
+                                Maximum="2.0"
+                                Minimum="0.5"
+                                TickFrequency="0.25"
+                                Value="{Binding VoiceSpeed}" />
+                        <TextBlock Margin="12,0,0,0"
+                                   VerticalAlignment="Center"
+                                   FontWeight="SemiBold"
+                                   Text="{Binding VoiceSpeed, StringFormat={}{0:0.00}×}" />
+                    </StackPanel>
+
+                    <TextBlock Margin="0,16,0,4" Style="{StaticResource TextCaption}" Text="VOICE NAME" />
+                    <ui:TextBox AutomationProperties.Name="Voice name"
+                                Text="{Binding VoiceName, UpdateSourceTrigger=PropertyChanged}" />
+                </StackPanel>
+            </controls:RoundedCard>
+
+            <controls:RoundedCard Margin="0,0,0,16">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource TextSubtitle}" Text="Defaults" />
+
+                    <TextBlock Margin="0,16,0,4" Style="{StaticResource TextCaption}" Text="DEFAULT LANGUAGE" />
+                    <ComboBox AutomationProperties.Name="Default Braille language"
+                              ItemsSource="{Binding Languages}"
+                              SelectedItem="{Binding DefaultLanguage}" />
+
+                    <TextBlock Margin="0,16,0,4" Style="{StaticResource TextCaption}" Text="DEFAULT GRADE" />
+                    <ComboBox AutomationProperties.Name="Default grade"
+                              SelectedItem="{Binding DefaultGrade}">
+                        <ComboBoxItem Content="1" />
+                        <ComboBoxItem Content="2" />
+                    </ComboBox>
+                </StackPanel>
+            </controls:RoundedCard>
+
+            <StackPanel HorizontalAlignment="Right" Orientation="Horizontal">
+                <ui:Button Margin="0,0,12,0"
+                           Appearance="Secondary"
+                           AutomationProperties.Name="Reload settings"
+                           Command="{Binding LoadCommand}"
+                           Content="Reload" />
+                <ui:Button Appearance="Primary"
+                           AutomationProperties.Name="Save settings"
+                           Command="{Binding SaveCommand}"
+                           Content="Save" />
+            </StackPanel>
+
+            <TextBlock Margin="0,12,0,0"
+                       HorizontalAlignment="Right"
+                       Style="{StaticResource TextCaption}"
+                       Text="{Binding Status}" />
+        </StackPanel>
+    </ScrollViewer>
+</Page>

@@ -1,0 +1,54 @@
+# --- Python ---
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.venv/
+venv/
+env/
+.eggs/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# --- .NET ---
+bin/
+obj/
+*.user
+*.suo
+.vs/
+*.swp
+TestResults/
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+*.binlog
+
+# --- Editors ---
+.idea/
+.vscode/
+*.iml
+
+# --- Env / secrets ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# --- DotMind runtime ---
+backend/storage/
+backend/*.db
+backend/*.sqlite
+*.log
+
+# --- OS ---
+.DS_Store
+Thumbs.db
+desktop.ini

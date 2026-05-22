@@ -1,0 +1,59 @@
+<Page x:Class="DotMind.Desktop.Views.ExportView"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:controls="clr-namespace:DotMind.Desktop.Controls"
+      xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+      Title="Export"
+      Background="{DynamicResource SurfaceLight}">
+
+    <Grid Margin="32">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0" Margin="0,0,0,20">
+            <TextBlock Style="{StaticResource TextTitle}" Text="Export" />
+            <TextBlock Margin="0,8,0,0"
+                       Style="{StaticResource TextBodyLarge}"
+                       Text="Download the pipeline result in your preferred format. BRF and BRL are embosser-ready; DOCX and PDF are for sighted review; MP3 narrates the cleaned text." />
+        </StackPanel>
+
+        <controls:RoundedCard Grid.Row="1" PaddingThickness="32">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="1*" />
+                    <ColumnDefinition Width="2*" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0">
+                    <TextBlock Style="{StaticResource TextSubtitle}" Text="Format" />
+                    <ListBox Margin="0,12,0,0"
+                             AutomationProperties.Name="Choose an export format"
+                             BorderThickness="0"
+                             ItemsSource="{Binding Formats}"
+                             SelectedItem="{Binding Format}" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Margin="24,0,0,0">
+                    <TextBlock Style="{StaticResource TextSubtitle}" Text="Save" />
+                    <TextBlock Margin="0,8,0,16"
+                               Style="{StaticResource TextBody}"
+                               Text="{Binding Status}"
+                               TextWrapping="Wrap" />
+
+                    <ui:Button Appearance="Primary"
+                               AutomationProperties.Name="Export and save to disk"
+                               Command="{Binding ExportCommand}"
+                               Content="Save as…"
+                               Icon="{ui:SymbolIcon Save24}" />
+
+                    <TextBlock Margin="0,24,0,4" Style="{StaticResource TextCaption}" Text="EMBOSSER NOTES" />
+                    <TextBlock Style="{StaticResource TextBody}"
+                               Text="BRF files are wrapped to 40 characters per line — the common default for tactile embossers. For Duxbury (DBT), import the BRF directly; DotMind formats the file to be DBT-compatible."
+                               TextWrapping="Wrap" />
+                </StackPanel>
+            </Grid>
+        </controls:RoundedCard>
+    </Grid>
+</Page>
