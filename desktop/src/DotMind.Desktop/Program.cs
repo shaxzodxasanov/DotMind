@@ -17,19 +17,13 @@ internal static class Program
 
         // Local engine — no backend, everything runs in-process.
         services.AddSingleton<LocalEngine>();
-        services.AddSingleton<SpeechService>();
         services.AddSingleton<AppStateService>();
 
-        // Forms
+        // Forms — only the four pages the simplified shell exposes.
         services.AddTransient<ShellForm>();
         services.AddTransient<DashboardPage>();
         services.AddTransient<OcrProcessingPage>();
-        services.AddTransient<BrailleReaderPage>();
-        services.AddTransient<ImageDescribePage>();
-        services.AddTransient<TablePage>();
-        services.AddTransient<AudioPlayerPage>();
         services.AddTransient<ExportPage>();
-        services.AddTransient<AccessibilityPage>();
         services.AddTransient<SettingsPage>();
 
         Services = services.BuildServiceProvider();

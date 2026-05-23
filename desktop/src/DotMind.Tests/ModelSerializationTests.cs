@@ -1,5 +1,5 @@
-// Round-trips the shared DTOs through System.Text.Json with snake_case so the
-// desktop and FastAPI agree on the wire format.
+// Round-trips the shared DTOs through System.Text.Json with snake_case so
+// the wire format stays stable across schema changes.
 using System.Text.Json;
 using DotMind.Core;
 using Xunit;
@@ -28,15 +28,5 @@ public sealed class ModelSerializationTests
         Assert.Equal("ok", resp!.Status);
         Assert.True(resp.Integrations.Braille.Live);
         Assert.Contains("uz-latn", resp.Languages);
-    }
-
-    [Fact]
-    public void BrailleTranslateRequest_Serialises_FromCamelCase()
-    {
-        var req = new BrailleTranslateRequest("Salom Dunyo", "uz-latn", 1);
-        var json = JsonSerializer.Serialize(req, JsonContext.Default);
-        Assert.Contains("\"text\":\"Salom Dunyo\"", json);
-        Assert.Contains("\"language\":\"uz-latn\"", json);
-        Assert.Contains("\"grade\":1", json);
     }
 }

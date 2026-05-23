@@ -33,65 +33,7 @@ public sealed record DocumentUploadResponse(
     string MimeType,
     long SizeBytes);
 
-public sealed record BrailleTranslateRequest(
-    string Text,
-    string Language = "uz-latn",
-    int Grade = 1);
-
-public sealed record BrailleTranslateResponse(
-    string Unicode,
-    string Brf,
-    string Language,
-    int Grade,
-    string TableUsed,
-    int CellCount);
-
-public sealed record PipelineRunRequest(
-    string Language = "uz-latn",
-    int Grade = 1,
-    bool RunOcr = true,
-    bool RunAiClean = true,
-    bool DetectFormulas = true,
-    bool DetectTables = true);
-
-public sealed record BrailleJobRead(
-    Guid Id,
-    Guid DocumentId,
-    string Status,
-    string Stage,
-    string Language,
-    int Grade,
-    string? CleanedText,
-    string? ResultUnicode,
-    string? ResultBrf,
-    string? Error,
-    DateTime StartedAt,
-    DateTime? FinishedAt,
-    string? OcrEngine = null,
-    int OcrPages = 0,
-    string? OcrText = null);
-
 public sealed record OcrExtractResult(string Text, int Pages, string Engine);
-
-public sealed record DetectedObject(string Label, double Confidence, string Position);
-
-public sealed record ImageDescriptionResponse(
-    string Summary,
-    string LongDescription,
-    DetectedObject[] Objects,
-    string? TextInImage,
-    string[] Colors,
-    string? Mood,
-    string BrailleUnicode,
-    string? AudioUrl);
-
-public sealed record DetectedTable(
-    string[] Headers,
-    string[][] Rows,
-    string Linearized,
-    string BrailleUnicode);
-
-public sealed record TableResponse(DetectedTable[] Tables);
 
 public sealed record UserSettingsRead(
     Guid Id,
@@ -134,6 +76,8 @@ public enum BlockType
     Image,
     Formula,
     Caption,
+    /// <summary>Footnote / snoska — preserved separately so DocxBuilder emits real Word footnotes.</summary>
+    Footnote,
     PageBreak,
 }
 
@@ -150,14 +94,23 @@ public sealed record LayoutBlock(
     IReadOnlyList<IReadOnlyList<IReadOnlyList<TextSpan>>>? TableRows = null,
     // For Image: a reference into LayoutDocument.Images, populated by the extractor.
     string? ImageRef = null,
-    // For Formula: LaTeX source (Claude returns it as LaTeX so we can render).
+    // For Formula: LaTeX source. The packager converts it through liblouis
+    // ru-math.ctb so the braille output uses Russian math notation.
     string? Latex = null,
     // Page (1-based) the block came from, used for the proofreading diff view.
     int Page = 0,
     // Filled in by the extractor when the block sits under a numbered structure.
     int? ChapterNumber = null,
     int? SectionNumber = null,
-    int? FigureNumber = null);
+    int? FigureNumber = null,
+    /// <summary>Caption-derived file name for image blocks (e.g. "1.06-rasm Grafik interfeys").</summary>
+    string? ImageOriginalName = null,
+    /// <summary>Source label for table blocks (e.g. "1.01-jadval"). Drives the .xlsx file name.</summary>
+    string? TableName = null,
+    /// <summary>One-sentence purpose Claude inferred for a table. Goes into _meaning.txt.</summary>
+    string? TablePurpose = null,
+    /// <summary>Title of the enclosing chapter; used to build the chapter folder name.</summary>
+    string? ChapterTitle = null);
 
 public sealed record ExtractedImage(
     string Ref,
@@ -167,7 +120,9 @@ public sealed record ExtractedImage(
     int? ChapterNumber,
     int? SectionNumber,
     int? FigureNumber,
-    string? CaptionText);
+    string? CaptionText,
+    /// <summary>File name to use on disk, e.g. "1.06-rasm Grafik interfeys".</summary>
+    string? OriginalName = null);
 
 public sealed record LayoutDocument(
     string? Title,

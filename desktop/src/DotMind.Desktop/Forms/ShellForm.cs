@@ -45,10 +45,7 @@ public sealed class ShellForm : Form
         [
             new(Strings.T("nav.dashboard"),  typeof(DashboardPage),     Keys.Control | Keys.D1, "Ctrl+1"),
             new(Strings.T("nav.processing"), typeof(OcrProcessingPage), Keys.Control | Keys.D2, "Ctrl+2"),
-            new(Strings.T("nav.braille"),    typeof(BrailleReaderPage), Keys.Control | Keys.D3, "Ctrl+3"),
-            new(Strings.T("nav.image"),      typeof(ImageDescribePage), Keys.Control | Keys.D4, "Ctrl+4"),
-            new(Strings.T("nav.tables"),     typeof(TablePage),         Keys.Control | Keys.D5, "Ctrl+5"),
-            new(Strings.T("nav.export"),     typeof(ExportPage),        Keys.Control | Keys.D6, "Ctrl+6"),
+            new(Strings.T("nav.export"),     typeof(ExportPage),        Keys.Control | Keys.D3, "Ctrl+3"),
             new(Strings.T("nav.settings"),   typeof(SettingsPage),      Keys.Control | Keys.Oemcomma, "Ctrl+,"),
         ];
 
@@ -354,14 +351,9 @@ public sealed class ShellForm : Form
 
     private static Size SuggestSizeFor(Type pageType)
     {
-        if (pageType == typeof(ImageDescribePage)) return new Size(1100, 720);
         if (pageType == typeof(OcrProcessingPage)) return new Size(900, 700);
-        if (pageType == typeof(BrailleReaderPage)) return new Size(960, 680);
-        if (pageType == typeof(TablePage)) return new Size(900, 700);
         if (pageType == typeof(SettingsPage)) return new Size(820, 640);
-        if (pageType == typeof(AccessibilityPage)) return new Size(720, 620);
         if (pageType == typeof(ExportPage)) return new Size(640, 560);
-        if (pageType == typeof(AudioPlayerPage)) return new Size(720, 560);
         return new Size(820, 640);
     }
 

@@ -5,7 +5,6 @@ namespace DotMind.Desktop.Services;
 public sealed class AppStateService
 {
     public DocumentRead? ActiveDocument { get; private set; }
-    public BrailleJobRead? ActiveJob { get; set; }
     public HealthResponse? BackendHealth { get; set; }
     public string? StatusMessage { get; set; }
 
@@ -29,7 +28,6 @@ public sealed class AppStateService
     public void SetActiveDocument(DocumentRead? document)
     {
         ActiveDocument = document;
-        ActiveJob = null;
         // The converted DOCX cache is tied to a specific document — drop it
         // when the active document changes.
         ConvertedDocxPath = null;

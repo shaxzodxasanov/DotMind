@@ -18,36 +18,58 @@ namespace DotMind.Desktop.Engine.Cloud;
 
 public sealed class ClaudeLayoutService
 {
+    // The full prompt is documented in PdfPromt.md. The short version: produce
+    // a DBT-ready (Duxbury Braille Translator) document, not a visual PDF
+    // recreation. Reading order matters; visual layout does not. Tables are
+    // semantic; images are catalogued with their original names from the PDF;
+    // footnotes are preserved as a distinct block type so DocxBuilder can
+    // emit native Word footnotes rather than inline text.
     private const string SystemPrompt = """
-        You are a document layout analyser for an accessibility tool that
-        converts books into Braille for blind readers. Read the attached
-        document and return a strict JSON object describing its structure.
+        You are a document layout analyser preparing a textbook for
+        DBT (Duxbury Braille Translator). The output must be braille-ready,
+        not a visual recreation of the PDF. Multi-column layouts must be
+        flattened into a single logical reading order: title, body, keywords,
+        questions, image references, table references. Do not invent text.
 
-        The JSON schema is:
+        Return a strict JSON object:
         {
           "title": string | null,
           "page_count": integer,
           "blocks": [
             {
-              "type": "paragraph" | "h1" | "h2" | "h3" | "bullet" | "numbered" | "table" | "image" | "formula" | "caption" | "page_break",
+              "type": "paragraph" | "h1" | "h2" | "h3" | "bullet" | "numbered"
+                      | "table" | "image" | "formula" | "caption" | "footnote"
+                      | "page_break",
               "page": integer (1-based),
               "spans": [ { "text": string, "bold": bool, "italic": bool, "underline": bool } ],
-              "table_rows": [[[ {span} ]]]            // only when type == "table"
-              "latex": string | null,                 // only when type == "formula"
-              "image_ref": string | null,             // only when type == "image" — a stable id like "p3_fig1"
-              "chapter_number": integer | null,       // 1-based chapter within the document
-              "section_number": integer | null,       // 1-based section within the chapter
-              "figure_number": integer | null         // 1-based figure within the section, for image blocks
+              "table_rows": [[[ {span} ]]],           // tables only
+              "table_name": string | null,            // e.g. "1.01-jadval" — for tables
+              "table_purpose": string | null,         // one-sentence purpose for the meaning file
+              "latex": string | null,                 // formulas only — keep terse, used for math braille
+              "image_ref": string | null,             // image blocks — id like "p3_fig1"
+              "image_original_name": string | null,   // e.g. "1.06-rasm Grafik interfeys"
+              "chapter_number": integer | null,       // 1-based chapter
+              "chapter_title": string | null,         // e.g. "Kompyuter tizimlari"
+              "section_number": integer | null,
+              "figure_number": integer | null
             }
           ]
         }
 
         Rules:
-        - Preserve the original reading order.
-        - Detect chapter / section / figure numbering from the visible headings
-          and captions. Carry the latest seen chapter/section forward onto each
-          block until a new one appears.
-        - For formulas, ALWAYS include a `latex` field even if it's a guess.
+        - Preserve correct reading order — flatten multi-column flows.
+        - Style mapping for DOCX: chapter → h1, section → h2, subsection → h3,
+          body → paragraph. Use bullet/numbered for lists; never fake lists with
+          spacing or tabs.
+        - Footnotes go in their own "footnote" blocks (one block per footnote).
+        - Tables: keep meaning + row/column structure. Always set `table_name`
+          using the source labelling pattern, e.g. "1.01-jadval", "2.03-jadval".
+        - Images: copy the source caption number into `image_original_name`,
+          e.g. "1.06-rasm Grafik interfeys". When the caption is missing, use
+          "<chapter>.<figure>-rasm".
+        - Formulas: keep `latex` minimal and unambiguous (the host app converts
+          it to Russian-braille via liblouis ru-math.ctb).
+        - Carry the latest chapter/section number/title forward onto each block.
         - Output ONLY the JSON object. No markdown fences, no commentary.
         """;
 
@@ -136,6 +158,10 @@ public sealed class ClaudeLayoutService
             Spans: spans,
             TableRows: rows,
             ImageRef: GetString(el, "image_ref"),
+            ImageOriginalName: GetString(el, "image_original_name"),
+            TableName: GetString(el, "table_name"),
+            TablePurpose: GetString(el, "table_purpose"),
+            ChapterTitle: GetString(el, "chapter_title"),
             Latex: GetString(el, "latex"),
             Page: page,
             ChapterNumber: GetNullableInt(el, "chapter_number"),
@@ -193,6 +219,7 @@ public sealed class ClaudeLayoutService
         "image" or "figure" => BlockType.Image,
         "formula" or "equation" => BlockType.Formula,
         "caption" => BlockType.Caption,
+        "footnote" or "snoska" => BlockType.Footnote,
         "page_break" or "pagebreak" => BlockType.PageBreak,
         _ => BlockType.Paragraph,
     };

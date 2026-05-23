@@ -167,6 +167,14 @@ public static class Strings
         ["filter.all"] = "Barchasi",
         ["filter.braille"] = "Brayl fayllar",
         ["dialog.openfile.title"] = "Faylni oching",
+
+        // Export page
+        ["export.help"] = "BRF (yoki BRL/TXT) faylni tanlab, brayl printerga jo'natish uchun ishlatiladi.",
+        ["export.print_brf"] = "🖨  Brayl printerga chop etish…",
+        ["export.dialog.pick_brf"] = "BRF faylni tanlang",
+        ["export.cancelled"] = "Bekor qilindi.",
+        ["export.sent"] = "Yuborildi: {0}",
+        ["export.failed"] = "Chop etib bo'lmadi: {0}",
     };
 
     // -- English ------------------------------------------------------------
@@ -286,6 +294,13 @@ public static class Strings
         ["filter.all"] = "All files",
         ["filter.braille"] = "Braille files",
         ["dialog.openfile.title"] = "Open file",
+
+        ["export.help"] = "Pick a BRF (or BRL/TXT) file and send it to a braille embosser.",
+        ["export.print_brf"] = "🖨  Print to braille embosser…",
+        ["export.dialog.pick_brf"] = "Select BRF file",
+        ["export.cancelled"] = "Cancelled.",
+        ["export.sent"] = "Sent to {0}",
+        ["export.failed"] = "Printing failed: {0}",
     };
 
     // -- Russian -------------------------------------------------------------
@@ -405,5 +420,12 @@ public static class Strings
         ["filter.all"] = "Все файлы",
         ["filter.braille"] = "Файлы Брайля",
         ["dialog.openfile.title"] = "Открыть файл",
+
+        ["export.help"] = "Выберите BRF (или BRL/TXT) файл и отправьте на эмбоссер Брайля.",
+        ["export.print_brf"] = "🖨  Печать на эмбоссер…",
+        ["export.dialog.pick_brf"] = "Выберите BRF-файл",
+        ["export.cancelled"] = "Отменено.",
+        ["export.sent"] = "Отправлено на {0}",
+        ["export.failed"] = "Печать не удалась: {0}",
     };
 }
