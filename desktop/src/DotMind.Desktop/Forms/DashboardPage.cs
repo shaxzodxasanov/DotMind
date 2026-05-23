@@ -6,6 +6,7 @@
 
 using System.Drawing.Drawing2D;
 using DotMind.Core;
+using DotMind.Desktop.Localization;
 using DotMind.Desktop.Services;
 
 namespace DotMind.Desktop.Forms;
@@ -43,7 +44,7 @@ public sealed class DashboardPage : UserControl
 
         var subtitle = new Label
         {
-            Text = "Kitobni brayl yozuviga aylantiruvchi vosita",
+            Text = Strings.T("app.subtitle"),
             Font = new Font("Segoe UI", 10f),
             ForeColor = Color.FromArgb(0x66, 0x66, 0x88),
             Dock = DockStyle.Top,
@@ -60,7 +61,7 @@ public sealed class DashboardPage : UserControl
             BackColor = Color.White,
             Cursor = Cursors.Hand,
             AllowDrop = true,
-            AccessibleName = "Faylni shu yerga tashlang yoki ochish uchun bosing",
+            AccessibleName = Strings.T("dashboard.dropzone"),
         };
         _dropZone.Paint += DrawDropZone;
         _dropZone.Click += (_, _) => OpenFileDialogAndUpload();
@@ -88,7 +89,7 @@ public sealed class DashboardPage : UserControl
 
         _hintLabel = new Label
         {
-            Text = "Faylni shu yerga sudrab tashlang yoki bosing\n(PDF, DOCX, PNG, JPG)",
+            Text = Strings.T("dashboard.dropzone"),
             Font = new Font("Segoe UI", 11f),
             ForeColor = Color.FromArgb(0x44, 0x44, 0x66),
             Dock = DockStyle.Fill,
@@ -119,24 +120,28 @@ public sealed class DashboardPage : UserControl
             WrapContents = false,
             AutoScroll = true,
         };
-        AddCard(cardsPanel, "📝", "Matn ajratib olish",
-            "PDF yoki rasmdan matnni o'qib chiqarish",
+        AddCard(cardsPanel, "📝",
+            Strings.T("dashboard.card.extract.title"),
+            Strings.T("dashboard.card.extract.sub"),
             typeof(OcrProcessingPage));
-        AddCard(cardsPanel, "📘", "Word'ga aylantirish",
-            "Sarlavhalar, jadval, rasm bilan formatlangan DOCX",
+        AddCard(cardsPanel, "📘",
+            Strings.T("dashboard.card.convert.title"),
+            Strings.T("dashboard.card.convert.sub"),
             typeof(OcrProcessingPage));
-        AddCard(cardsPanel, "⠿", "Brayl kitob to'plami",
-            "Bob/bo'lim papkalari, rasm tasviri, nuqtali grafika",
+        AddCard(cardsPanel, "⠿",
+            Strings.T("dashboard.card.package.title"),
+            Strings.T("dashboard.card.package.sub"),
             typeof(OcrProcessingPage));
-        AddCard(cardsPanel, "🖨", "Brayl printerga chop etish",
-            "Mavjud BRF faylni printerga yuborish",
+        AddCard(cardsPanel, "🖨",
+            Strings.T("dashboard.card.print.title"),
+            Strings.T("dashboard.card.print.sub"),
             typeof(ExportPage));
         Controls.Add(cardsPanel);
 
         // -- Recent files ----------------------------------------------------
         var recentHeader = new Label
         {
-            Text = "So'nggi fayllar",
+            Text = Strings.T("dashboard.recent"),
             Font = new Font("Segoe UI", 12f, FontStyle.Bold),
             ForeColor = Color.FromArgb(0x0E, 0x0B, 0x1F),
             Dock = DockStyle.Top,
@@ -156,9 +161,9 @@ public sealed class DashboardPage : UserControl
             BackColor = Color.White,
             MinimumSize = new Size(0, 180),
         };
-        _recentList.Columns.Add("Fayl nomi", 320);
-        _recentList.Columns.Add("Hajmi", 100);
-        _recentList.Columns.Add("Yuklangan", 160);
+        _recentList.Columns.Add(Strings.T("dashboard.col.filename"), 320);
+        _recentList.Columns.Add(Strings.T("dashboard.col.size"), 100);
+        _recentList.Columns.Add(Strings.T("dashboard.col.uploaded"), 160);
         _recentList.DoubleClick += (_, _) => OpenSelectedRecent();
         Controls.Add(_recentList);
 
@@ -218,8 +223,8 @@ public sealed class DashboardPage : UserControl
             if (_state.ActiveDocument is null)
             {
                 MessageBox.Show(this,
-                    "Avval faylni oching (yuqoridagi maydonga tashlang yoki Ctrl+O).",
-                    "Fayl tanlanmagan",
+                    Strings.T("dashboard.nofile.body"),
+                    Strings.T("dashboard.nofile.title"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information);
                 return;
@@ -256,8 +261,8 @@ public sealed class DashboardPage : UserControl
     {
         using var dlg = new OpenFileDialog
         {
-            Title = "Faylni oching",
-            Filter = "Hujjatlar|*.pdf;*.docx;*.txt;*.md;*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.tiff|Barchasi|*.*",
+            Title = Strings.T("dialog.openfile.title"),
+            Filter = $"{Strings.T("filter.docs")}|*.pdf;*.docx;*.txt;*.md;*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.tiff|{Strings.T("filter.all")}|*.*",
         };
         if (dlg.ShowDialog(FindForm()) == DialogResult.OK)
             _ = UploadAsync(dlg.FileName);
@@ -276,8 +281,8 @@ public sealed class DashboardPage : UserControl
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, $"Faylni yuklab bo'lmadi: {ex.Message}",
-                "Xato", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(this, ex.Message,
+                Strings.T("common.error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
@@ -320,7 +325,7 @@ public sealed class DashboardPage : UserControl
     {
         if (_state.ActiveDocument is { } doc)
         {
-            _activeDocLabel.Text = $"  ✓  Faol fayl: {doc.Filename}";
+            _activeDocLabel.Text = Strings.T("dashboard.active_doc_prefix") + doc.Filename;
             _activeDocLabel.ForeColor = Color.FromArgb(0x22, 0xC5, 0x5E);
         }
         else

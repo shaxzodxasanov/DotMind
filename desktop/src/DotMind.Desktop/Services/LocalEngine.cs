@@ -10,6 +10,7 @@ using DotMind.Desktop.Engine;
 using DotMind.Desktop.Engine.Cloud;
 using DotMind.Desktop.Engine.Liblouis;
 using DotMind.Desktop.Engine.Logging;
+using DotMind.Desktop.Localization;
 
 namespace DotMind.Desktop.Services;
 
@@ -68,6 +69,10 @@ public sealed class LocalEngine
         _imageService = new ClaudeImageService(_claude);
         _logger = new FileLogger(_dataDir);
         _logger.Info("startup", $"DotMind engine started; data dir = {_dataDir}");
+
+        // Push the saved UI language into the i18n lookup before any form is
+        // constructed — otherwise the first paint shows the default (uz).
+        Strings.SetFromCode(_secrets.Get().InterfaceLanguage);
 
         // If the user has previously pointed Settings → Liblouis at a real DLL,
         // hot-load it now. Failure is silent — falls back to the C# engine.

@@ -42,6 +42,13 @@ public sealed class AppSecrets
     /// </summary>
     [JsonPropertyName("auto_proofread")]
     public bool AutoProofread { get; set; } = false;
+
+    /// <summary>
+    /// UI language code: "uz" (default), "en", or "ru". Read at startup by
+    /// LocalEngine and pushed into Localization.Strings.Current.
+    /// </summary>
+    [JsonPropertyName("interface_language")]
+    public string InterfaceLanguage { get; set; } = "uz";
 }
 
 public sealed class SecretStore

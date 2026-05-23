@@ -9,6 +9,7 @@
 // or sub-flags. Status and log appear in a single panel below the buttons.
 // Language / grade are picked from settings; the buttons handle defaults.
 
+using DotMind.Desktop.Localization;
 using DotMind.Desktop.Services;
 
 namespace DotMind.Desktop.Forms;
@@ -32,7 +33,7 @@ public sealed class OcrProcessingPage : UserControl
         // Title
         var title = new Label
         {
-            Text = "Ishlov berish",
+            Text = Strings.T("processing.title"),
             Font = new Font("Segoe UI", 20f, FontStyle.Bold),
             ForeColor = Color.FromArgb(0x0E, 0x0B, 0x1F),
             Dock = DockStyle.Top,
@@ -60,20 +61,20 @@ public sealed class OcrProcessingPage : UserControl
         };
 
         var extractBtn = MakeActionButton(
-            "📝  Matn ajratib olish",
-            "PDF/DOCX/rasmdan oddiy matnni tezkor o'qib chiqarish",
+            Strings.T("processing.action.extract"),
+            Strings.T("processing.action.extract.sub"),
             Color.FromArgb(0x5B, 0xB8, 0xF5));
         extractBtn.Click += (_, _) => ExtractOnly();
 
         var convertBtn = MakeActionButton(
-            "📘  Word'ga aylantirish",
-            "Sarlavhalar, jadval, rasm bilan formatlangan DOCX (Claude vision)",
+            Strings.T("processing.action.convert"),
+            Strings.T("processing.action.convert.sub"),
             Color.FromArgb(0x22, 0xC5, 0x5E));
         convertBtn.Click += async (_, _) => await ConvertToDocxAsync();
 
         var packageBtn = MakeActionButton(
-            "⠿  Brayl kitob to'plami",
-            "Bob/bo'lim papkalar, rasm tasviri, nuqtali grafika, brayl matn",
+            Strings.T("processing.action.package"),
+            Strings.T("processing.action.package.sub"),
             Color.FromArgb(0x8B, 0x5C, 0xF6));
         packageBtn.Click += async (_, _) => await PackageBookAsync();
 
@@ -84,7 +85,7 @@ public sealed class OcrProcessingPage : UserControl
         // Status line
         _statusLabel = new Label
         {
-            Text = "Tayyor.",
+            Text = Strings.T("processing.status.ready"),
             Font = new Font("Segoe UI", 10f, FontStyle.Bold),
             ForeColor = Color.FromArgb(0x66, 0x66, 0x88),
             Dock = DockStyle.Top,
@@ -146,12 +147,12 @@ public sealed class OcrProcessingPage : UserControl
     {
         if (_state.ActiveDocument is { } doc)
         {
-            _docLabel.Text = $"Faol fayl:  {doc.Filename}   ({doc.MimeType})";
+            _docLabel.Text = $"{Strings.T("processing.active_prefix")}{doc.Filename}   ({doc.MimeType})";
             _docLabel.ForeColor = Color.FromArgb(0x22, 0xC5, 0x5E);
         }
         else
         {
-            _docLabel.Text = "Fayl tanlanmagan. Dashboard sahifasidan oching yoki Ctrl+O bosing.";
+            _docLabel.Text = Strings.T("processing.no_file");
             _docLabel.ForeColor = Color.FromArgb(0xEF, 0x44, 0x44);
         }
     }
@@ -176,7 +177,7 @@ public sealed class OcrProcessingPage : UserControl
         var doc = _state.ActiveDocument;
         if (doc is null)
         {
-            SetStatus("Fayl tanlanmagan.", Color.FromArgb(0xEF, 0x44, 0x44));
+            SetStatus(Strings.T("processing.no_file"), Color.FromArgb(0xEF, 0x44, 0x44));
         }
         return doc;
     }
@@ -189,28 +190,28 @@ public sealed class OcrProcessingPage : UserControl
         if (doc is null) return;
 
         _logBox.Clear();
-        SetStatus("Matn ajratib olinmoqda…", Color.FromArgb(0x5B, 0xB8, 0xF5));
-        Log($"Fayl: {doc.Filename}");
+        SetStatus(Strings.T("processing.status.running.extract"), Color.FromArgb(0x5B, 0xB8, 0xF5));
+        Log($"{Strings.T("processing.log.file")}: {doc.Filename}");
         SetBusy(true);
         try
         {
             var result = _api.ExtractText(doc.Id);
             if (result is null)
             {
-                Log("XATO: hujjat topilmadi.");
-                SetStatus("Hujjat topilmadi.", Color.FromArgb(0xEF, 0x44, 0x44));
+                Log("ERROR: " + Strings.T("processing.error.no_doc"));
+                SetStatus(Strings.T("processing.error.no_doc"), Color.FromArgb(0xEF, 0x44, 0x44));
                 return;
             }
-            Log($"OCR vositasi: {result.Engine}  |  Sahifalar: {result.Pages}  |  Belgilar: {result.Text.Length}");
+            Log($"OCR: {result.Engine}  |  pages: {result.Pages}  |  chars: {result.Text.Length}");
             Log("");
             _logBox.AppendText(result.Text);
-            SetStatus($"Tayyor — {result.Pages} sahifa, {result.Text.Length} belgi.",
+            SetStatus(string.Format(Strings.T("processing.status.done.extract"), result.Pages, result.Text.Length),
                 Color.FromArgb(0x22, 0xC5, 0x5E));
         }
         catch (Exception ex)
         {
-            Log($"XATO: {ex.Message}");
-            SetStatus("Xato yuz berdi.", Color.FromArgb(0xEF, 0x44, 0x44));
+            Log($"ERROR: {ex.Message}");
+            SetStatus(Strings.T("processing.error.generic"), Color.FromArgb(0xEF, 0x44, 0x44));
         }
         finally
         {
@@ -226,40 +227,40 @@ public sealed class OcrProcessingPage : UserControl
         if (doc is null) return;
 
         _logBox.Clear();
-        SetStatus("Word'ga aylantirilmoqda… (Claude vision)", Color.FromArgb(0x22, 0xC5, 0x5E));
-        Log($"Fayl: {doc.Filename}");
+        SetStatus(Strings.T("processing.status.running.convert"), Color.FromArgb(0x22, 0xC5, 0x5E));
+        Log($"{Strings.T("processing.log.file")}: {doc.Filename}");
         SetBusy(true);
         try
         {
             var layout = await _api.ExtractLayoutAsync(doc.Id);
             if (layout is null)
             {
-                Log("XATO: hujjat topilmadi.");
-                SetStatus("Hujjat topilmadi.", Color.FromArgb(0xEF, 0x44, 0x44));
+                Log("ERROR: " + Strings.T("processing.error.no_doc"));
+                SetStatus(Strings.T("processing.error.no_doc"), Color.FromArgb(0xEF, 0x44, 0x44));
                 return;
             }
-            Log($"Vosita: {layout.ExtractedBy}  |  Bloklar: {layout.Blocks.Count}  |  Rasmlar: {layout.Images.Count}");
-            if (layout.Title is not null) Log($"Sarlavha: {layout.Title}");
+            Log($"{layout.ExtractedBy}  |  " + string.Format(Strings.T("processing.log.blocks"), layout.Blocks.Count, layout.Images.Count));
+            if (layout.Title is not null) Log($"Title: {layout.Title}");
 
             var baseName = Path.GetFileNameWithoutExtension(doc.Filename);
             var path = _api.ExportLayoutDocx(layout, baseName);
-            Log($"DOCX saqlandi: {path}");
-            SetStatus("DOCX tayyor.", Color.FromArgb(0x22, 0xC5, 0x5E));
+            Log($"DOCX: {path}");
+            SetStatus(Strings.T("processing.status.done.docx"), Color.FromArgb(0x22, 0xC5, 0x5E));
 
             try { System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{path}\""); }
             catch { /* ignore */ }
         }
         catch (DotMind.Desktop.Engine.Cloud.ClaudeApiException ex)
         {
-            Log($"Claude API xatosi ({ex.StatusCode}): {ex.Message}");
+            Log($"Claude API error ({ex.StatusCode}): {ex.Message}");
             SetStatus(ex.StatusCode == 0
-                ? "Claude API kaliti kiritilmagan — Sozlamalar."
-                : "Claude API xatosi.", Color.FromArgb(0xEF, 0x44, 0x44));
+                ? Strings.T("processing.error.no_key")
+                : Strings.T("processing.error.api"), Color.FromArgb(0xEF, 0x44, 0x44));
         }
         catch (Exception ex)
         {
-            Log($"XATO: {ex.Message}");
-            SetStatus("Xato yuz berdi.", Color.FromArgb(0xEF, 0x44, 0x44));
+            Log($"ERROR: {ex.Message}");
+            SetStatus(Strings.T("processing.error.generic"), Color.FromArgb(0xEF, 0x44, 0x44));
         }
         finally
         {
@@ -275,49 +276,49 @@ public sealed class OcrProcessingPage : UserControl
         if (doc is null) return;
 
         _logBox.Clear();
-        SetStatus("Brayl kitob to'plami yaratilmoqda…", Color.FromArgb(0x8B, 0x5C, 0xF6));
-        Log($"Fayl: {doc.Filename}");
+        SetStatus(Strings.T("processing.status.running.package"), Color.FromArgb(0x8B, 0x5C, 0xF6));
+        Log($"{Strings.T("processing.log.file")}: {doc.Filename}");
         SetBusy(true);
         try
         {
-            Log("1/3  Maket aniqlanmoqda…");
+            Log(Strings.T("processing.log.step.layout"));
             var layout = await _api.ExtractLayoutAsync(doc.Id);
             if (layout is null)
             {
-                Log("XATO: hujjat topilmadi.");
-                SetStatus("Hujjat topilmadi.", Color.FromArgb(0xEF, 0x44, 0x44));
+                Log("ERROR: " + Strings.T("processing.error.no_doc"));
+                SetStatus(Strings.T("processing.error.no_doc"), Color.FromArgb(0xEF, 0x44, 0x44));
                 return;
             }
-            Log($"     Bloklar: {layout.Blocks.Count}, rasmlar: {layout.Images.Count}");
+            Log("     " + string.Format(Strings.T("processing.log.blocks"), layout.Blocks.Count, layout.Images.Count));
 
-            Log("2/3  Tahrir tekshiruvi (Claude)…");
+            Log(Strings.T("processing.log.step.proofread"));
             var (fixedLayout, report) = await _api.ProofreadAsync(layout);
-            Log($"     Topilgan xatoliklar: {report.Issues.Count}  |  Avto-qabul: {report.AutoApplied}");
+            Log("     " + string.Format(Strings.T("processing.log.issues"), report.Issues.Count, report.AutoApplied));
 
-            Log("3/3  Bob/bo'lim papkalari, brayl, rasm tasviri va nuqtali grafika yozilmoqda…");
+            Log(Strings.T("processing.log.step.write"));
             var bookTitle = fixedLayout.Title ?? Path.GetFileNameWithoutExtension(doc.Filename);
             var result = await _api.PackageBookAsync(fixedLayout, bookTitle, describeImages: true);
 
-            Log($"To'plam yaratildi: {result.RootDir}");
-            Log($"  Kitob DOCX: {Path.GetFileName(result.BookDocxPath)}");
-            if (result.BookBrlPath is not null) Log($"  Kitob BRL:  {Path.GetFileName(result.BookBrlPath)}");
-            Log($"  Rasm to'plamlari: {result.Images.Count} ta");
+            Log(string.Format(Strings.T("processing.log.package_done"), result.RootDir));
+            Log($"  DOCX: {Path.GetFileName(result.BookDocxPath)}");
+            if (result.BookBrlPath is not null) Log($"  BRL:  {Path.GetFileName(result.BookBrlPath)}");
+            Log($"  Images: {result.Images.Count}");
 
-            SetStatus("Brayl kitob to'plami tayyor.", Color.FromArgb(0x22, 0xC5, 0x5E));
+            SetStatus(Strings.T("processing.status.done.package"), Color.FromArgb(0x22, 0xC5, 0x5E));
             try { System.Diagnostics.Process.Start("explorer.exe", result.RootDir); }
             catch { /* ignore */ }
         }
         catch (DotMind.Desktop.Engine.Cloud.ClaudeApiException ex)
         {
-            Log($"Claude API xatosi ({ex.StatusCode}): {ex.Message}");
+            Log($"Claude API error ({ex.StatusCode}): {ex.Message}");
             SetStatus(ex.StatusCode == 0
-                ? "Claude API kaliti kiritilmagan — Sozlamalar."
-                : "Claude API xatosi.", Color.FromArgb(0xEF, 0x44, 0x44));
+                ? Strings.T("processing.error.no_key")
+                : Strings.T("processing.error.api"), Color.FromArgb(0xEF, 0x44, 0x44));
         }
         catch (Exception ex)
         {
-            Log($"XATO: {ex.Message}");
-            SetStatus("Xato yuz berdi.", Color.FromArgb(0xEF, 0x44, 0x44));
+            Log($"ERROR: {ex.Message}");
+            SetStatus(Strings.T("processing.error.generic"), Color.FromArgb(0xEF, 0x44, 0x44));
         }
         finally
         {
