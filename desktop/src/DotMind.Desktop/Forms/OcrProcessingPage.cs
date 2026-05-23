@@ -9,6 +9,7 @@
 // or sub-flags. Status and log appear in a single panel below the buttons.
 // Language / grade are picked from settings; the buttons handle defaults.
 
+using DotMind.Core;
 using DotMind.Desktop.Localization;
 using DotMind.Desktop.Services;
 
@@ -247,6 +248,10 @@ public sealed class OcrProcessingPage : UserControl
             var baseName = Path.GetFileNameWithoutExtension(doc.Filename);
             var path = _api.ExportLayoutDocx(layout, baseName);
             Log($"DOCX: {path}");
+            // Cache the produced DOCX so the next "Braille book bundle" run
+            // skips the (paid, slow) Claude vision call and reads from this
+            // file instead — and picks up any edits the user makes in Word.
+            _state.SetConvertedDocx(doc.Id, path);
             SetStatus(Strings.T("processing.status.done.docx"), Color.FromArgb(0x22, 0xC5, 0x5E));
 
             try { System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{path}\""); }
@@ -283,8 +288,24 @@ public sealed class OcrProcessingPage : UserControl
         SetBusy(true);
         try
         {
-            Log(Strings.T("processing.log.step.layout"));
-            var layout = await _api.ExtractLayoutAsync(doc.Id);
+            // Prefer the DOCX produced by an earlier "Convert to DOCX" pass.
+            // Re-asking Claude vision about the same PDF would cost another
+            // call and would also throw away any edits the user made in Word
+            // between the two clicks. The DocxReader path is local-only and
+            // takes milliseconds.
+            LayoutDocument? layout;
+            var cachedDocx = _state.GetConvertedDocxFor(doc.Id);
+            if (cachedDocx is not null)
+            {
+                Log(Strings.T("processing.log.step.layout_from_docx"));
+                Log($"     {Path.GetFileName(cachedDocx)}");
+                layout = await _api.ReadDocxAsLayoutAsync(cachedDocx);
+            }
+            else
+            {
+                Log(Strings.T("processing.log.step.layout"));
+                layout = await _api.ExtractLayoutAsync(doc.Id);
+            }
             if (layout is null)
             {
                 Log("ERROR: " + Strings.T("processing.error.no_doc"));

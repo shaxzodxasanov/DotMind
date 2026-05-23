@@ -217,6 +217,15 @@ public sealed class LocalEngine
         return path;
     }
 
+    /// <summary>
+    /// Parse an existing DOCX file straight from disk into a LayoutDocument
+    /// — no Claude call. Used by the braille bundle flow to re-use the DOCX
+    /// produced earlier by "Convert to DOCX" instead of running the (paid,
+    /// slow) vision pass again on the original PDF.
+    /// </summary>
+    public Task<LayoutDocument> ReadDocxAsLayoutAsync(string docxPath, CancellationToken ct = default)
+        => Task.Run(() => _docxReader.Read(docxPath), ct);
+
     private static string SanitiseFileName(string name)
     {
         foreach (var c in Path.GetInvalidFileNameChars())
