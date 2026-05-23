@@ -1,86 +1,34 @@
 # DotMind
 
-**AI-powered Braille accessibility platform** for visually impaired users.
+**Ko'zi ojizlar uchun braille uchun yordamchi** — PDF, DOCX, rasm va jadvallarni
+o'zbek braille (lotin + kirill), ingliz braille va matematik braille'ga aylantiruvchi
+ish stoli ilovasi. To'liq lokal ishlaydi; AI va vision uchun Claude API
+foydalaniladi.
 
-DotMind converts books, PDFs, scanned documents, mathematical formulas, scientific
-materials, images, and tables into **Uzbek Braille** (Latin + Cyrillic), English
-Braille, Nemeth math, and scientific notation — fully automated, no human in the loop.
+## Asosiy imkoniyatlar
 
-## Architecture
+1. **PDF / DOCX → Word** — sarlavhalar, abzatslar, jadvallar va rasmlar saqlangan
+   holda matn ajratib olinadi (Claude vision orqali).
+2. **Imloviy / grammatik / matematik tekshiruv** — Claude API yordamida xato
+   topish va to'g'rilash. Avtomatik yoki tasdiqlash rejimi.
+3. **Rasm tasvirlash** — har bir rasm uchun matn ta'rif (DOCX + braille) va
+   tactile (nuqtali) grafika ayrim fayl. Bob/bo'lim raqami bo'yicha papka tuzilishi.
+4. **Jadvallar → matn** — semantik ma'nosi saqlangan linear ko'rinish.
+5. **Braille tarjima** — liblouis (mavjud bo'lsa) yoki ichki C# engine. Lotin G1,
+   kirill, ingliz G1/G2, va matematik (rus tables) tillarni qo'llab-quvvatlaydi.
+6. **Eksport** — DOCX, PDF, BRF, BRL, PEF, MP3 (TTS) va Windows printerga
+   to'g'ridan-to'g'ri yuborish.
 
-```
-┌────────────────────┐      REST      ┌─────────────────────────────┐
-│  DotMind.Desktop   │ ─────────────▶ │  FastAPI backend            │
-│  (C# / WPF / Fluent│                │                             │
-│   accessibility-   │                │  ┌────────────────────────┐ │
-│   first UI)        │                │  │ AI pipeline            │ │
-└────────────────────┘                │  │  OCR → clean → formula │ │
-                                      │  │  → Liblouis → export   │ │
-                                      │  └────────────────────────┘ │
-                                      │                             │
-                                      │  PostgreSQL · Liblouis      │
-                                      └─────────────────────────────┘
-```
+## Texnologik to'plam
 
-- **Backend** — Python 3.11+, FastAPI, SQLAlchemy, Alembic, Liblouis (`louis`
-  binding), Tesseract OCR, OpenAI (optional), pyttsx3/edge-tts.
-- **Desktop** — .NET 8 WPF + [Wpf.Ui](https://wpfui.lepo.co) (Fluent), MVVM via
-  CommunityToolkit.Mvvm. Accessibility-first: full UI Automation, keyboard-first
-  navigation, NVDA/Narrator/JAWS tested.
-- **Braille** — Liblouis is the translation engine. Custom Uzbek Latin and
-  Cyrillic tables ship under `backend/braille_tables/`.
+- **.NET 10 Windows Forms** — ish stoli ilovasi
+- **liblouis** (ixtiyoriy native DLL) — asosiy braille tarjimon
+- **Claude API** — OCR, layout, imlo tekshiruv, rasm tushunish (Sonnet + Opus
+  smart routing)
+- **Windows OCR + minimal PDF text** — offline fallback
+- **DPAPI** — API kalit shifrlash (`%LOCALAPPDATA%/DotMind/secrets.bin`)
 
-## Features
-
-1. **PDF / scanned-book OCR** → editable Word
-2. **AI document analysis** — spelling, grammar, formulas, scientific terms
-3. **AI image understanding** — describes scenes, objects, layout for the blind
-4. **Table → text** — preserves logical meaning
-5. **Image → audio + text + Braille**
-6. **AI visual description** — colors, positions, emotions
-7. **Educational & scientific Braille** — math, chemistry, physics
-8. **Audio** — TTS, Uzbek narration, speed control, background playback
-9. **Export** — BRF, TXT, DOCX, PDF, MP3, emboss printer formats
-10. **Advanced** — real-time camera scan, offline mode, voice navigation, cloud sync
-
-## Quick start
-
-### 1. Backend
-
-```powershell
-# Install Liblouis (Windows): scoop install liblouis  OR  conda install -c conda-forge liblouis
-# Install Tesseract:  choco install tesseract  OR  scoop install tesseract
-
-cd backend
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -e .
-copy ..\.env.example ..\.env       # edit DATABASE_URL, optional OPENAI_API_KEY
-
-# Start Postgres (or point DATABASE_URL at any existing instance)
-docker compose up -d postgres
-
-alembic upgrade head
-uvicorn app.main:app --reload
-```
-
-Backend is live at <http://localhost:8000>. Swagger UI: <http://localhost:8000/docs>.
-
-### 2. Smoke test the Braille engine
-
-```powershell
-curl -X POST http://localhost:8000/api/braille/translate `
-  -H "Content-Type: application/json" `
-  -d '{\"text\":\"Salom Dunyo\",\"language\":\"uz-latn\"}'
-```
-
-Expected output:
-
-```json
-{ "unicode": "⠎⠁⠇⠕⠍ ⠙⠥⠝⠽⠕", "brf": "salom dunyo", ... }
-```
-
-### 3. Desktop app
+## Tezkor boshlash
 
 ```powershell
 cd desktop
@@ -89,71 +37,46 @@ dotnet build
 dotnet run --project src\DotMind.Desktop
 ```
 
-Or open `desktop\DotMind.Desktop.sln` in Visual Studio / Rider and press F5.
+Yoki `desktop\DotMind.Desktop.sln` ni Visual Studio / Rider'da ochib F5.
 
-## Configuration
+## Sozlash
 
-All settings via environment variables (`.env`):
+Ilova ichidan **Settings** sahifasiga o'tib:
 
-| Variable | Purpose | Default |
-|---|---|---|
-| `DATABASE_URL` | PostgreSQL DSN | `postgresql+psycopg://dotmind:dotmind@localhost:5432/dotmind` |
-| `OPENAI_API_KEY` | Enables real GPT analysis & vision (else stub) | _(unset → stub)_ |
-| `OPENAI_MODEL` | Chat model | `gpt-4o-mini` |
-| `OPENAI_VISION_MODEL` | Vision model | `gpt-4o-mini` |
-| `TESSERACT_CMD` | Path to tesseract.exe (Windows) | auto |
-| `LOUIS_TABLEPATH` | Extra Liblouis table dirs (colon-sep) | bundled |
-| `STORAGE_DIR` | Where uploaded files live | `./storage` |
-
-The backend is **fully runnable with no API keys** — every AI integration has a
-deterministic stub implementation. `GET /api/health` reports which integrations
-are live vs stubbed.
-
-## Project layout
-
-```
-.
-├── backend/                  FastAPI + Liblouis + AI pipeline
-│   ├── app/                  service code
-│   ├── braille_tables/       custom Uzbek Braille tables
-│   ├── alembic/              DB migrations
-│   └── tests/                pytest
-├── desktop/                  C# WPF client
-│   └── src/
-│       ├── DotMind.Desktop/  WPF app
-│       ├── DotMind.Core/     shared DTOs
-│       └── DotMind.Tests/    xUnit tests
-├── docker-compose.yml        Postgres for local dev
-└── .env.example
-```
-
-## Braille pipeline
-
-```
-upload → OCR (Tesseract) → AI clean+correct (OpenAI/stub) → formula+table detect
-       → Liblouis translate (lang-aware) → Unicode Braille + BRF
-       → export (BRF/TXT/DOCX/PDF/MP3)
-```
-
-Each stage is persisted as a `BrailleJob` row so the desktop can poll progress in
-real time.
-
-## Supported Braille tables
-
-| Language | Liblouis table |
+| Maydon | Tavsif |
 |---|---|
-| English Grade 1 | `en-us-g1.ctb` (bundled with Liblouis) |
-| English Grade 2 | `en-us-g2.ctb` |
-| Uzbek Latin | `uz-latn.utb` (custom, in this repo) |
-| Uzbek Cyrillic | `uz-cyrl.utb` (custom, in this repo) |
-| Math (Nemeth) | `nemeth.ctb` |
+| Claude API key | `sk-ant-...` ko'rinishidagi kalit. DPAPI bilan shifrlangan saqlanadi. |
+| Liblouis folder | `liblouis.dll` va `tables/` joylashgan papka. Bo'sh qoldirsangiz C# engine ishlatiladi. |
+| Offline Mode | Yoqilsa, Claude chaqirilmaydi — faqat lokal engine'lar. |
 
-## DBT (Duxbury) integration
+## Loyiha tuzilishi
 
-DBT is commercial; we emit DBT-compatible **BRF** files so they can be imported
-into Duxbury for embossing. See `backend/app/services/export_service.py` for the
-integration hook.
+```
+desktop/
+└── src/
+    ├── DotMind.Desktop/      WinForms ilova
+    │   ├── Engine/           OCR, Braille, AI, Export, TTS servislari
+    │   │   ├── Cloud/        Claude API client, DPAPI secret store
+    │   │   └── Liblouis/     P/Invoke wrapper + UZ tables
+    │   ├── Forms/            UI sahifalari (Dashboard, OCR, Settings, …)
+    │   └── Services/         LocalEngine — barcha servislarni jamlaydi
+    ├── DotMind.Core/         umumiy DTO'lar
+    └── DotMind.Tests/        xUnit testlar
+```
 
-## License
+## Braille jadvallar
 
-Proprietary — DotMind. Liblouis is LGPLv2.1, Tesseract is Apache-2.0.
+| Til | Manba |
+|---|---|
+| O'zbek lotin G1 | `uz-latn-g1.utb` (loyihada) — harflar bizniki, qolgani `ru-litbrl.uti` |
+| O'zbek kirill | `uz-cyrl.utb` (loyihada) — `ru-litbrl.utb` ustiga 5 ta o'zbek harfi |
+| Ingliz G1 | `en-us-g1.ctb` (liblouis bilan keladi) |
+| Ingliz G2 | `en-us-g2.ctb` |
+| Matematika | `ru-math.ctb` (rus matematik) |
+
+Matematik formulalar, ilmiy belgilar va punktuatsiya rus jadvallaridan olinadi —
+ushbu konventsiyalar o'quvchilarga allaqachon tanish.
+
+## Litsenziya
+
+Mulkiy — DotMind. Liblouis LGPLv2.1.

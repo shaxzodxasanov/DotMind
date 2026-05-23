@@ -34,6 +34,7 @@ x86/
 .idea/
 .vscode/
 *.iml
+.claude/
 
 # --- Env / secrets ---
 .env
@@ -43,9 +44,6 @@ x86/
 *.key
 
 # --- DotMind runtime ---
-backend/storage/
-backend/*.db
-backend/*.sqlite
 *.log
 
 # --- OS ---
