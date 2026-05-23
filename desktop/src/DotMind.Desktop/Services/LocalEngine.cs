@@ -143,33 +143,18 @@ public sealed class LocalEngine
         var id = Guid.NewGuid();
         var fileName = Path.GetFileName(filePath);
         var storedPath = Path.Combine(_uploadsDir, $"{id:N}_{fileName}");
+
+        // Async file copy on a buffered stream so even multi-megabyte uploads
+        // never block the UI thread. The previous version then synchronously
+        // ran OCR/PDF text extraction inside this call — on an 11 MB PDF that
+        // hung the app for several minutes. Text extraction is now lazy:
+        // ExtractText() runs it the first time the user actually needs it.
         await using (var src = File.OpenRead(filePath))
         await using (var dst = File.Create(storedPath))
-            await src.CopyToAsync(dst, ct);
+            await src.CopyToAsync(dst, 81920, ct);
 
         var info = new FileInfo(storedPath);
         var mime = GuessMimeType(filePath);
-
-        // Pre-extract text so later operations can act on a known string without
-        // re-running OCR. Failures here are non-fatal — extraction happens again
-        // during the pipeline if needed. DOCX goes through DocxReader; everything
-        // else hits the OCR pipeline (which knows how to handle PDFs and images).
-        string? sourceText = null;
-        try
-        {
-            if (mime == "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
-            {
-                var layout = _docxReader.Read(storedPath);
-                sourceText = string.Join("\n", layout.Blocks
-                    .Where(b => b.Spans.Count > 0)
-                    .Select(b => string.Concat(b.Spans.Select(s => s.Text))));
-            }
-            else
-            {
-                sourceText = _ocr.Extract(storedPath, mime).Text;
-            }
-        }
-        catch { /* ignored */ }
 
         var meta = new DocumentRead(
             Id: id,
@@ -177,11 +162,12 @@ public sealed class LocalEngine
             MimeType: mime,
             SizeBytes: info.Length,
             Language: null,
-            SourceText: sourceText,
+            SourceText: null,
             UploadedAt: DateTime.UtcNow);
 
         _documents[id] = new DocumentRecord(meta, storedPath);
         SaveState();
+        _logger.Info("upload", $"Uploaded {fileName} ({info.Length:N0} bytes, {mime})");
         return new DocumentUploadResponse(id, fileName, mime, info.Length);
     }
 
@@ -401,16 +387,23 @@ public sealed class LocalEngine
     /// <summary>
     /// Run OCR on a previously-uploaded document and return the extracted text
     /// together with the engine that produced it. Returns null if the document
-    /// id is unknown. Use this for the "PDF → text" / "Extract text only" flow,
-    /// independent of the full braille pipeline.
+    /// id is unknown. Runs on the thread pool — large PDFs no longer freeze the
+    /// UI thread while the text extractor crawls the file.
     /// </summary>
-    public OcrExtractResult? ExtractText(Guid documentId)
+    public Task<OcrExtractResult?> ExtractTextAsync(Guid documentId, CancellationToken ct = default)
     {
         if (!_documents.TryGetValue(documentId, out var doc))
-            return null;
-        var r = _ocr.Extract(doc.StoredPath, doc.Meta.MimeType);
-        return new OcrExtractResult(r.Text, r.Pages, r.Engine);
+            return Task.FromResult<OcrExtractResult?>(null);
+        return Task.Run(() =>
+        {
+            var r = _ocr.Extract(doc.StoredPath, doc.Meta.MimeType);
+            return (OcrExtractResult?)new OcrExtractResult(r.Text, r.Pages, r.Engine);
+        }, ct);
     }
+
+    /// <summary>Synchronous helper kept for places that already block.</summary>
+    public OcrExtractResult? ExtractText(Guid documentId)
+        => ExtractTextAsync(documentId).GetAwaiter().GetResult();
 
     public Task<List<BrailleJobRead>> ListJobsAsync(CancellationToken ct = default)
         => Task.FromResult(_jobs.Values.OrderByDescending(j => j.StartedAt).ToList());

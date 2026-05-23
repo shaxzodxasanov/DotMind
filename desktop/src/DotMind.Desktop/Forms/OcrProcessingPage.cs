@@ -64,7 +64,7 @@ public sealed class OcrProcessingPage : UserControl
             Strings.T("processing.action.extract"),
             Strings.T("processing.action.extract.sub"),
             Color.FromArgb(0x5B, 0xB8, 0xF5));
-        extractBtn.Click += (_, _) => ExtractOnly();
+        extractBtn.Click += async (_, _) => await ExtractOnlyAsync();
 
         var convertBtn = MakeActionButton(
             Strings.T("processing.action.convert"),
@@ -184,7 +184,7 @@ public sealed class OcrProcessingPage : UserControl
 
     // -- 1) Extract text only ------------------------------------------------
 
-    private void ExtractOnly()
+    private async Task ExtractOnlyAsync()
     {
         var doc = RequireDoc();
         if (doc is null) return;
@@ -195,7 +195,9 @@ public sealed class OcrProcessingPage : UserControl
         SetBusy(true);
         try
         {
-            var result = _api.ExtractText(doc.Id);
+            // ExtractTextAsync runs on the thread pool so the UI stays responsive
+            // even when MinimalPdfText is chewing through a multi-megabyte PDF.
+            var result = await _api.ExtractTextAsync(doc.Id);
             if (result is null)
             {
                 Log("ERROR: " + Strings.T("processing.error.no_doc"));

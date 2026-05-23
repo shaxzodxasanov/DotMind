@@ -122,7 +122,49 @@ public sealed class SettingsPage : UserControl
         Controls.Add(tabs);
 
         // -- Footer ---------------------------------------------------------
-        var footer = new Panel { Dock = DockStyle.Bottom, Height = 64, Padding = new Padding(0, 8, 0, 0) };
+        //
+        // TableLayoutPanel keeps the status label on the left and a fixed-width
+        // button column on the right. The earlier Dock=Fill + Dock=Right combo
+        // let the label's Fill claim the whole footer and swallow the Save
+        // button's hit-test region — clicks went to the label instead.
+        var footer = new TableLayoutPanel
+        {
+            Dock = DockStyle.Bottom,
+            Height = 64,
+            ColumnCount = 3,
+            RowCount = 1,
+            Padding = new Padding(0, 8, 0, 8),
+        };
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 130));
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150));
+        footer.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+        _statusLabel = new Label
+        {
+            Text = "",
+            Dock = DockStyle.Fill,
+            Font = new Font("Segoe UI", 9.5f),
+            ForeColor = Color.FromArgb(0x22, 0xC5, 0x5E),
+            TextAlign = ContentAlignment.MiddleLeft,
+        };
+        footer.Controls.Add(_statusLabel, 0, 0);
+
+        var cancelBtn = new Button
+        {
+            Text = Strings.T("common.cancel"),
+            Width = 120,
+            Height = 40,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Color.FromArgb(0x44, 0x44, 0x66),
+            ForeColor = Color.White,
+            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+            Cursor = Cursors.Hand,
+            Anchor = AnchorStyles.Right,
+        };
+        cancelBtn.FlatAppearance.BorderSize = 0;
+        cancelBtn.Click += (_, _) => FindForm()?.Close();
+        footer.Controls.Add(cancelBtn, 1, 0);
 
         var saveBtn = new Button
         {
@@ -134,21 +176,12 @@ public sealed class SettingsPage : UserControl
             ForeColor = Color.White,
             Font = new Font("Segoe UI", 10f, FontStyle.Bold),
             Cursor = Cursors.Hand,
-            Dock = DockStyle.Right,
+            Anchor = AnchorStyles.Right,
         };
         saveBtn.FlatAppearance.BorderSize = 0;
-        saveBtn.Click += async (_, _) => await SaveAsync();
-        footer.Controls.Add(saveBtn);
+        saveBtn.Click += async (_, _) => await SaveAsync(closeAfter: true);
+        footer.Controls.Add(saveBtn, 2, 0);
 
-        _statusLabel = new Label
-        {
-            Text = "",
-            Dock = DockStyle.Fill,
-            Font = new Font("Segoe UI", 9.5f),
-            ForeColor = Color.FromArgb(0x22, 0xC5, 0x5E),
-            TextAlign = ContentAlignment.MiddleLeft,
-        };
-        footer.Controls.Add(_statusLabel);
         Controls.Add(footer);
 
         Load += async (_, _) => await RefreshAsync();
@@ -390,7 +423,7 @@ public sealed class SettingsPage : UserControl
         }
     }
 
-    private async Task SaveAsync()
+    private async Task SaveAsync(bool closeAfter)
     {
         try
         {
@@ -417,12 +450,21 @@ public sealed class SettingsPage : UserControl
 
             SetStatus(Strings.T("settings.saved"), Color.FromArgb(0x22, 0xC5, 0x5E));
 
-            if (!string.Equals(previousLang, chosenLang, StringComparison.OrdinalIgnoreCase))
+            var langChanged = !string.Equals(previousLang, chosenLang, StringComparison.OrdinalIgnoreCase);
+            if (langChanged)
             {
                 MessageBox.Show(this, Strings.T("settings.lang.note"),
                     Strings.T("settings.title"), MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
-            await RefreshAsync();
+
+            if (closeAfter)
+            {
+                FindForm()?.Close();
+            }
+            else
+            {
+                await RefreshAsync();
+            }
         }
         catch (Exception ex)
         {

@@ -13,7 +13,7 @@ using System.Text.RegularExpressions;
 
 namespace DotMind.Desktop.Engine;
 
-internal static class MinimalPdfText
+public static class MinimalPdfText
 {
     public static (string Text, int Pages) Extract(string path)
     {
@@ -156,29 +156,26 @@ internal static class MinimalPdfText
         return sb.ToString();
     }
 
+    // Byte-search helpers backed by Span<byte>.IndexOf, which is SIMD-accelerated
+    // in .NET. The hand-rolled byte-by-byte loop earlier was O(N) per call and
+    // multiplied to O(N^2) total across a PDF with many streams — that's what
+    // hung the app on a 11 MB upload.
     private static int IndexOf(byte[] haystack, string needle, int from)
     {
-        var n = Encoding.ASCII.GetBytes(needle);
-        for (int i = Math.Max(0, from); i <= haystack.Length - n.Length; i++)
-        {
-            bool ok = true;
-            for (int j = 0; j < n.Length; j++)
-                if (haystack[i + j] != n[j]) { ok = false; break; }
-            if (ok) return i;
-        }
-        return -1;
+        if (from < 0) from = 0;
+        if (from >= haystack.Length) return -1;
+        Span<byte> n = stackalloc byte[needle.Length];
+        Encoding.ASCII.GetBytes(needle, n);
+        var idx = haystack.AsSpan(from).IndexOf(n);
+        return idx < 0 ? -1 : idx + from;
     }
 
     private static int FindLastIndex(byte[] haystack, string needle, int before)
     {
-        var n = Encoding.ASCII.GetBytes(needle);
-        for (int i = Math.Min(before, haystack.Length - n.Length); i >= 0; i--)
-        {
-            bool ok = true;
-            for (int j = 0; j < n.Length; j++)
-                if (haystack[i + j] != n[j]) { ok = false; break; }
-            if (ok) return i;
-        }
-        return -1;
+        if (before <= 0) return -1;
+        Span<byte> n = stackalloc byte[needle.Length];
+        Encoding.ASCII.GetBytes(needle, n);
+        var window = haystack.AsSpan(0, Math.Min(before, haystack.Length));
+        return window.LastIndexOf(n);
     }
 }
