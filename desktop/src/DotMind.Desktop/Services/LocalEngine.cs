@@ -7,6 +7,8 @@ using System.IO;
 using System.Text.Json;
 using DotMind.Core;
 using DotMind.Desktop.Engine;
+using DotMind.Desktop.Engine.Cloud;
+using DotMind.Desktop.Engine.Liblouis;
 
 namespace DotMind.Desktop.Services;
 
@@ -20,13 +22,14 @@ public sealed class LocalEngine
     private readonly string _audioDir;
     private readonly string _statePath;
 
-    private readonly BrailleService _braille = new();
+    private readonly LiblouisService _braille = new();
     private readonly AiService _ai = new();
     private readonly OcrService _ocr = new();
     private readonly FormulaService _formula = new();
     private readonly TableService _tables = new();
     private readonly ExportService _export;
     private readonly TtsService _tts;
+    private readonly SecretStore _secrets;
 
     private readonly Dictionary<Guid, DocumentRecord> _documents = new();
     private readonly Dictionary<Guid, BrailleJobRead> _jobs = new();
@@ -48,6 +51,11 @@ public sealed class LocalEngine
 
         _export = new ExportService(_exportsDir);
         _tts = new TtsService(_audioDir);
+        _secrets = new SecretStore(_dataDir);
+
+        // If the user has previously pointed Settings → Liblouis at a real DLL,
+        // hot-load it now. Failure is silent — falls back to the C# engine.
+        _braille.Configure(_secrets.Get().LiblouisDir);
 
         _settings = new UserSettingsRead(
             Id: Guid.NewGuid(),
@@ -69,17 +77,32 @@ public sealed class LocalEngine
 
     public Task<HealthResponse?> GetHealthAsync(CancellationToken ct = default)
     {
+        var brailleEngine = _braille.IsAvailable
+            ? $"liblouis {_braille.Version}"
+            : "pure-csharp";
         var integrations = new HealthIntegrations(
             new HealthIntegration("offline-stub", _ai.IsLive),
             new HealthIntegration(_ocr.EngineName, _ocr.IsLive),
-            new HealthBraille("pure-csharp", true, new[] { "uz-latn", "uz-cyrl", "en-us-g1", "en-us-g2", "math" }));
+            new HealthBraille(brailleEngine, true, new[] { "uz-latn", "uz-cyrl", "en-us-g1", "en-us-g2", "math" }));
         var resp = new HealthResponse(
             Status: "ok",
             Version: "1.0.0-local",
             Env: "desktop-local",
             Integrations: integrations,
-            Languages: BrailleService.SupportedLanguages);
+            Languages: LiblouisService.SupportedLanguages);
         return Task.FromResult<HealthResponse?>(resp);
+    }
+
+    /// <summary>
+    /// Read-only access to the encrypted secret store, so Settings UI can
+    /// surface API keys / liblouis path. Mutations go through UpdateSecrets.
+    /// </summary>
+    public AppSecrets GetSecrets() => _secrets.Get();
+
+    public void UpdateSecrets(AppSecrets next)
+    {
+        _secrets.Save(next);
+        _braille.Configure(next.LiblouisDir);
     }
 
     // -- documents -----------------------------------------------------------
@@ -155,8 +178,24 @@ public sealed class LocalEngine
 
         try
         {
-            var ocrText = doc.Meta.SourceText
-                ?? _ocr.Extract(doc.StoredPath, doc.Meta.MimeType).Text;
+            string ocrText;
+            string ocrEngine;
+            int ocrPages;
+            if (req.RunOcr)
+            {
+                // Fresh OCR pass — converts PDF / images / text to plain text.
+                var ocr = _ocr.Extract(doc.StoredPath, doc.Meta.MimeType);
+                ocrText = ocr.Text;
+                ocrEngine = ocr.Engine;
+                ocrPages = ocr.Pages;
+            }
+            else
+            {
+                // Reuse text captured at upload time, or extract once if missing.
+                ocrText = doc.Meta.SourceText ?? "";
+                ocrEngine = "skipped";
+                ocrPages = 0;
+            }
 
             var cleanedText = ocrText;
             if (req.RunAiClean)
@@ -184,7 +223,10 @@ public sealed class LocalEngine
                 ResultBrf: result.Brf,
                 Error: null,
                 StartedAt: startedAt,
-                FinishedAt: finishedAt);
+                FinishedAt: finishedAt,
+                OcrEngine: ocrEngine,
+                OcrPages: ocrPages,
+                OcrText: ocrText);
             _jobs[jobId] = job;
             SaveState();
             return Task.FromResult<BrailleJobRead?>(job);
@@ -212,6 +254,20 @@ public sealed class LocalEngine
 
     public Task<BrailleJobRead?> GetJobAsync(Guid jobId, CancellationToken ct = default)
         => Task.FromResult(_jobs.TryGetValue(jobId, out var j) ? j : null);
+
+    /// <summary>
+    /// Run OCR on a previously-uploaded document and return the extracted text
+    /// together with the engine that produced it. Returns null if the document
+    /// id is unknown. Use this for the "PDF → text" / "Extract text only" flow,
+    /// independent of the full braille pipeline.
+    /// </summary>
+    public OcrExtractResult? ExtractText(Guid documentId)
+    {
+        if (!_documents.TryGetValue(documentId, out var doc))
+            return null;
+        var r = _ocr.Extract(doc.StoredPath, doc.Meta.MimeType);
+        return new OcrExtractResult(r.Text, r.Pages, r.Engine);
+    }
 
     public Task<List<BrailleJobRead>> ListJobsAsync(CancellationToken ct = default)
         => Task.FromResult(_jobs.Values.OrderByDescending(j => j.StartedAt).ToList());

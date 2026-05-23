@@ -18,4 +18,16 @@
   <ItemGroup>
     <ProjectReference Include="..\DotMind.Core\DotMind.Core.csproj" />
   </ItemGroup>
+
+  <!--
+    Braille tables ship with the app so we have a sane default even when the
+    user has not pointed Settings at a system-wide liblouis install. They land
+    next to liblouis.dll under <output>/braille-tables/.
+  -->
+  <ItemGroup>
+    <None Update="Engine\Liblouis\Tables\*.utb">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Link>braille-tables\%(Filename)%(Extension)</Link>
+    </None>
+  </ItemGroup>
 </Project>

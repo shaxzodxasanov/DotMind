@@ -1,0 +1,107 @@
+# liblouis: Uzbek (Latin) Grade 1 braille table
+#
+# Per project decision: letters come from the Uzbek alphabet rules below;
+# everything else — digits, punctuation, math, formulas — is sourced from the
+# Russian literary braille table (ru-litbrl.uti). This keeps math/notation
+# consistent with the established Russian conventions our readers already know.
+#
+# The Uzbek Latin alphabet (1995/2019): a b d e f g h i j k l m n o p q r s t
+# u v x y z, plus digraphs: ch, sh, ng, oʻ, gʻ, and the modifier ʼ (tutuq).
+# Capital letters are signalled with dot-6 (⠠) prefix; numbers with dot 3456 (⠼).
+
+include ru-litbrl.uti
+
+# --- single letters ---------------------------------------------------------
+lowercase \x0061 1            # a   ⠁
+lowercase \x0062 12           # b   ⠃
+lowercase \x0063 14           # c   ⠉   (rare; mostly inside digraphs)
+lowercase \x0064 145          # d   ⠙
+lowercase \x0065 15           # e   ⠑
+lowercase \x0066 124          # f   ⠋
+lowercase \x0067 1245         # g   ⠛
+lowercase \x0068 125          # h   ⠓
+lowercase \x0069 24           # i   ⠊
+lowercase \x006A 245          # j   ⠚
+lowercase \x006B 13           # k   ⠅
+lowercase \x006C 123          # l   ⠇
+lowercase \x006D 134          # m   ⠍
+lowercase \x006E 1345         # n   ⠝
+lowercase \x006F 135          # o   ⠕
+lowercase \x0070 1234         # p   ⠏
+lowercase \x0071 12345        # q   ⠟
+lowercase \x0072 1235         # r   ⠗
+lowercase \x0073 234          # s   ⠎
+lowercase \x0074 2345         # t   ⠞
+lowercase \x0075 136          # u   ⠥
+lowercase \x0076 1236         # v   ⠧
+lowercase \x0078 1346         # x   ⠭
+lowercase \x0079 13456        # y   ⠽
+lowercase \x007A 1356         # z   ⠵
+lowercase \x0077 2456         # w   ⠺   (loanwords)
+
+# Uppercase: liblouis derives uppercase automatically when given lowercase +
+# capsletter rule. We supply the rule below.
+
+uppercase \x0041 1
+uppercase \x0042 12
+uppercase \x0043 14
+uppercase \x0044 145
+uppercase \x0045 15
+uppercase \x0046 124
+uppercase \x0047 1245
+uppercase \x0048 125
+uppercase \x0049 24
+uppercase \x004A 245
+uppercase \x004B 13
+uppercase \x004C 123
+uppercase \x004D 134
+uppercase \x004E 1345
+uppercase \x004F 135
+uppercase \x0050 1234
+uppercase \x0051 12345
+uppercase \x0052 1235
+uppercase \x0053 234
+uppercase \x0054 2345
+uppercase \x0055 136
+uppercase \x0056 1236
+uppercase \x0058 1346
+uppercase \x0059 13456
+uppercase \x005A 1356
+uppercase \x0057 2456
+
+# --- Uzbek-specific letters with modifier marks -----------------------------
+#
+# oʻ and gʻ are written as base letter + U+02BB (modifier letter turned comma).
+# We treat each modified pair as a one-cell digraph.
+#
+# o + ʻ → ⠧ (same dots as v, by Uzbek convention — distinct contexts)
+# g + ʻ → ⠻ (dots 12456)
+#
+# The tutuq belgisi ʼ (U+02BC) is a stand-alone cell.
+
+uppercase \x02BB 4         # ʻ   (used inside oʻ / gʻ — emitted by digraph rule)
+lowercase \x02BC 4         # ʼ   tutuq belgisi
+
+# Map digraphs to single cells. always-rule fires unconditionally inside words.
+always o\x02BB 1236
+always O\x02BB 1236
+always g\x02BB 12456
+always G\x02BB 12456
+
+# --- multi-letter digraphs --------------------------------------------------
+always ch 16
+always Ch 16
+always CH 16
+always sh 146
+always Sh 146
+always SH 146
+always ng 1246
+always Ng 1246
+always NG 1246
+
+# --- markers ----------------------------------------------------------------
+# Capital indicator (dot 6) and number indicator (3456) come from ru-litbrl.uti,
+# but we re-state them in case the include is overridden:
+capsletter 6
+begcapsword 66
+numsign 3456

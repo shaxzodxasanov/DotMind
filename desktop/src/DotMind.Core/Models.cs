@@ -49,6 +49,7 @@ public sealed record BrailleTranslateResponse(
 public sealed record PipelineRunRequest(
     string Language = "uz-latn",
     int Grade = 1,
+    bool RunOcr = true,
     bool RunAiClean = true,
     bool DetectFormulas = true,
     bool DetectTables = true);
@@ -65,7 +66,12 @@ public sealed record BrailleJobRead(
     string? ResultBrf,
     string? Error,
     DateTime StartedAt,
-    DateTime? FinishedAt);
+    DateTime? FinishedAt,
+    string? OcrEngine = null,
+    int OcrPages = 0,
+    string? OcrText = null);
+
+public sealed record OcrExtractResult(string Text, int Pages, string Engine);
 
 public sealed record DetectedObject(string Label, double Confidence, string Position);
 

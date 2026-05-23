@@ -1,3 +1,4 @@
+using DotMind.Desktop.Engine.Cloud;
 using DotMind.Desktop.Services;
 
 namespace DotMind.Desktop.Forms;
@@ -11,6 +12,8 @@ public sealed class SettingsPage : UserControl
     private readonly CheckBox _offlineCheck;
     private readonly CheckBox _cloudSyncCheck;
     private readonly Label _statusLabel;
+    private readonly TextBox _claudeKeyBox;
+    private readonly TextBox _liblouisDirBox;
 
     public SettingsPage(LocalEngine api, AppStateService state)
     {
@@ -67,6 +70,74 @@ public sealed class SettingsPage : UserControl
         _integrationsListView.Columns.Add("Engine", 200);
         _integrationsListView.Columns.Add("Status", 100);
         Controls.Add(_integrationsListView);
+
+        // -- Secrets (Claude key + Liblouis path) -----------------------------
+        Controls.Add(new Label
+        {
+            Text = "Claude API key:",
+            Dock = DockStyle.Top,
+            Height = 32,
+            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+            Padding = new Padding(0, 12, 0, 0),
+        });
+        _claudeKeyBox = new TextBox
+        {
+            Dock = DockStyle.Top,
+            Height = 28,
+            Font = new Font("Segoe UI", 10f),
+            UseSystemPasswordChar = true,
+            PlaceholderText = "sk-ant-…",
+        };
+        Controls.Add(_claudeKeyBox);
+        Controls.Add(new Label
+        {
+            Text = "Stored DPAPI-encrypted under %LOCALAPPDATA%\\DotMind. Never leaves this user/machine.",
+            Dock = DockStyle.Top,
+            Height = 18,
+            ForeColor = Color.FromArgb(0x77, 0x77, 0x99),
+            Font = new Font("Segoe UI", 8f),
+        });
+
+        Controls.Add(new Label
+        {
+            Text = "Liblouis folder (contains liblouis.dll + tables/):",
+            Dock = DockStyle.Top,
+            Height = 32,
+            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+            Padding = new Padding(0, 12, 0, 0),
+        });
+        var libRow = new Panel { Dock = DockStyle.Top, Height = 32 };
+        _liblouisDirBox = new TextBox
+        {
+            Dock = DockStyle.Fill,
+            Font = new Font("Segoe UI", 10f),
+            PlaceholderText = "C:\\Program Files\\liblouis  (leave empty to use built-in C# engine)",
+        };
+        var browseBtn = new Button
+        {
+            Text = "Browse…",
+            Width = 100,
+            Dock = DockStyle.Right,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Color.FromArgb(0x44, 0x44, 0x66),
+            ForeColor = Color.White,
+            Font = new Font("Segoe UI", 9f),
+            Cursor = Cursors.Hand,
+        };
+        browseBtn.FlatAppearance.BorderSize = 0;
+        browseBtn.Click += (_, _) =>
+        {
+            using var dlg = new FolderBrowserDialog
+            {
+                Description = "Select the liblouis install folder",
+                ShowNewFolderButton = false,
+            };
+            if (dlg.ShowDialog(this) == DialogResult.OK)
+                _liblouisDirBox.Text = dlg.SelectedPath;
+        };
+        libRow.Controls.Add(_liblouisDirBox);
+        libRow.Controls.Add(browseBtn);
+        Controls.Add(libRow);
 
         // Toggles
         var togglePanel = new FlowLayoutPanel
@@ -170,6 +241,10 @@ public sealed class SettingsPage : UserControl
                 _cloudSyncCheck.Checked = settings.CloudSync;
             }
 
+            var secrets = _api.GetSecrets();
+            _claudeKeyBox.Text = secrets.ClaudeApiKey ?? "";
+            _liblouisDirBox.Text = secrets.LiblouisDir ?? "";
+
             _statusLabel.Text = $"DotMind {health.Version} ({health.Env})";
             _statusLabel.ForeColor = Color.FromArgb(0x22, 0xC5, 0x5E);
         }
@@ -183,8 +258,19 @@ public sealed class SettingsPage : UserControl
             await _api.UpdateSettingsAsync(new DotMind.Core.UserSettingsUpdate(
                 OfflineMode: _offlineCheck.Checked,
                 CloudSync: _cloudSyncCheck.Checked));
+
+            var current = _api.GetSecrets();
+            _api.UpdateSecrets(new AppSecrets
+            {
+                ClaudeApiKey = string.IsNullOrWhiteSpace(_claudeKeyBox.Text) ? null : _claudeKeyBox.Text.Trim(),
+                LiblouisDir = string.IsNullOrWhiteSpace(_liblouisDirBox.Text) ? null : _liblouisDirBox.Text.Trim(),
+                ClaudeModelFast = current.ClaudeModelFast,
+                ClaudeModelSmart = current.ClaudeModelSmart,
+            });
+
             _statusLabel.Text = "Settings saved!";
             _statusLabel.ForeColor = Color.FromArgb(0x22, 0xC5, 0x5E);
+            await RefreshAsync();
         }
         catch (Exception ex)
         {

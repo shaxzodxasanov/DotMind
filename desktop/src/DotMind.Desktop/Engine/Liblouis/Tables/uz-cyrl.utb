@@ -1,0 +1,28 @@
+# liblouis: Uzbek (Cyrillic) braille table
+#
+# Built on top of the Russian literary braille table — Russian letters,
+# punctuation, numbers and math signs are inherited verbatim. We only override
+# the four Cyrillic letters that are unique to the Uzbek alphabet:
+#   ў  — dots 1346    (parallels Russian "у" extended)
+#   ғ  — dots 12456   (gʻ in Latin)
+#   қ  — dots 12346
+#   ҳ  — dots 125
+#   ҷ  — dots 1346    (loanword consonant, optional)
+
+include ru-litbrl.utb
+
+# --- Uzbek-specific Cyrillic letters ---------------------------------------
+lowercase \x045E 1346       # ў
+uppercase \x040E 1346       # Ў
+
+lowercase \x0493 12456      # ғ
+uppercase \x0492 12456      # Ғ
+
+lowercase \x049B 12346      # қ
+uppercase \x049A 12346      # Қ
+
+lowercase \x04B3 125        # ҳ
+uppercase \x04B2 125        # Ҳ
+
+lowercase \x04B7 1346       # ҷ
+uppercase \x04B6 1346       # Ҷ

@@ -9,6 +9,7 @@ public sealed class OcrProcessingPage : UserControl
     private readonly AppStateService _state;
     private readonly ComboBox _langCombo;
     private readonly NumericUpDown _gradeNum;
+    private readonly CheckBox _ocrCheck;
     private readonly CheckBox _aiCleanCheck;
     private readonly CheckBox _formulaCheck;
     private readonly CheckBox _tableCheck;
@@ -35,7 +36,7 @@ public sealed class OcrProcessingPage : UserControl
         var optPanel = new FlowLayoutPanel
         {
             Dock = DockStyle.Top,
-            Height = 120,
+            Height = 130,
             WrapContents = true,
             Padding = new Padding(0, 8, 0, 8),
         };
@@ -51,26 +52,63 @@ public sealed class OcrProcessingPage : UserControl
         optPanel.Controls.Add(_gradeNum);
 
         optPanel.Controls.Add(new Label { Width = 400, Height = 1 }); // line break
+
+        _ocrCheck = new CheckBox
+        {
+            Text = "Run OCR (PDF → text)",
+            Checked = true,
+            Width = 180,
+            Height = 28,
+            AccessibleName = "Run OCR to extract text from the document",
+        };
         _aiCleanCheck = new CheckBox { Text = "AI Text Cleanup", Checked = true, Width = 140, Height = 28 };
         _formulaCheck = new CheckBox { Text = "Detect Formulas", Checked = true, Width = 140, Height = 28 };
         _tableCheck = new CheckBox { Text = "Detect Tables", Checked = true, Width = 140, Height = 28 };
-        optPanel.Controls.AddRange([_aiCleanCheck, _formulaCheck, _tableCheck]);
+        optPanel.Controls.AddRange([_ocrCheck, _aiCleanCheck, _formulaCheck, _tableCheck]);
         Controls.Add(optPanel);
+
+        // Buttons row
+        var btnRow = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            Height = 50,
+            WrapContents = false,
+            Padding = new Padding(0, 4, 0, 4),
+        };
 
         var runBtn = new Button
         {
             Text = "Run Pipeline",
-            Dock = DockStyle.Top,
-            Height = 44,
+            Width = 180,
+            Height = 40,
             FlatStyle = FlatStyle.Flat,
             BackColor = Color.FromArgb(0x6E, 0x48, 0xF0),
             ForeColor = Color.White,
             Font = new Font("Segoe UI", 11f, FontStyle.Bold),
             Cursor = Cursors.Hand,
+            Margin = new Padding(0, 0, 8, 0),
         };
         runBtn.FlatAppearance.BorderSize = 0;
         runBtn.Click += async (_, _) => await RunAsync();
-        Controls.Add(runBtn);
+        btnRow.Controls.Add(runBtn);
+
+        var extractBtn = new Button
+        {
+            Text = "Extract text only",
+            Width = 160,
+            Height = 40,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Color.FromArgb(0x5B, 0xB8, 0xF5),
+            ForeColor = Color.White,
+            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+            Cursor = Cursors.Hand,
+            AccessibleName = "Extract text from the document without running the full braille pipeline",
+        };
+        extractBtn.FlatAppearance.BorderSize = 0;
+        extractBtn.Click += (_, _) => ExtractOnly();
+        btnRow.Controls.Add(extractBtn);
+
+        Controls.Add(btnRow);
 
         _statusLabel = new Label
         {
@@ -99,12 +137,20 @@ public sealed class OcrProcessingPage : UserControl
     private void Log(string msg) =>
         _logBox.AppendText($"[{DateTime.Now:HH:mm:ss}] {msg}{Environment.NewLine}");
 
+    private void LogBlock(string label, string text)
+    {
+        _logBox.AppendText($"--- {label} ---{Environment.NewLine}");
+        _logBox.AppendText(text);
+        if (!text.EndsWith('\n')) _logBox.AppendText(Environment.NewLine);
+        _logBox.AppendText($"--- end {label} ---{Environment.NewLine}");
+    }
+
     private async Task RunAsync()
     {
         var doc = _state.ActiveDocument;
         if (doc is null)
         {
-            _statusLabel.Text = "No document selected. Upload one first.";
+            _statusLabel.Text = "No document selected. Open one with Ctrl+O.";
             _statusLabel.ForeColor = Color.Orange;
             return;
         }
@@ -112,50 +158,87 @@ public sealed class OcrProcessingPage : UserControl
         _logBox.Clear();
         _statusLabel.Text = "Running pipeline...";
         _statusLabel.ForeColor = Color.FromArgb(0x6E, 0x48, 0xF0);
-        Log($"Starting pipeline for: {doc.Filename}");
-        Log($"Language: {_langCombo.Text}, Grade: {_gradeNum.Value}");
+        Log($"Document: {doc.Filename} ({doc.MimeType})");
+        Log($"Language: {_langCombo.Text} | Grade: {_gradeNum.Value}");
+        Log($"OCR: {_ocrCheck.Checked} | AI Clean: {_aiCleanCheck.Checked} | Formulas: {_formulaCheck.Checked} | Tables: {_tableCheck.Checked}");
 
         try
         {
             var req = new PipelineRunRequest(
                 _langCombo.Text,
                 (int)_gradeNum.Value,
+                _ocrCheck.Checked,
                 _aiCleanCheck.Checked,
                 _formulaCheck.Checked,
                 _tableCheck.Checked);
 
-            Log("Sending request to backend...");
+            Log("Running pipeline…");
             var job = await _api.RunPipelineAsync(doc.Id, req);
-            if (job is null) { Log("ERROR: No response from backend."); return; }
+            if (job is null) { Log("ERROR: No response from engine."); return; }
 
-            Log($"Job created: {job.Id}");
-            _state.ActiveJob = job;
-            _state.NotifyChanged();
+            Log($"Job: {job.Id} | Status: {job.Status}");
 
-            // Poll for completion
-            while (job.Status is "queued" or "running")
+            if (job.Status == "done")
             {
-                await Task.Delay(1000);
-                job = await _api.GetJobAsync(job.Id);
-                if (job is null) break;
-                Log($"  Stage: {job.Stage} | Status: {job.Status}");
-                _state.ActiveJob = job;
-            }
+                Log($"OCR engine: {job.OcrEngine ?? "(skipped)"} | Pages: {job.OcrPages} | Chars: {job.OcrText?.Length ?? 0}");
+                if (!string.IsNullOrWhiteSpace(job.OcrText))
+                    LogBlock("OCR text", job.OcrText);
 
-            if (job?.Status == "done")
-            {
-                Log("Pipeline completed successfully!");
+                if (!string.IsNullOrEmpty(job.CleanedText) && job.CleanedText != job.OcrText)
+                    LogBlock("Cleaned text", job.CleanedText);
+
+                Log($"Braille output: {job.ResultUnicode?.Length ?? 0} chars");
                 _statusLabel.Text = "Done!";
                 _statusLabel.ForeColor = Color.FromArgb(0x22, 0xC5, 0x5E);
-                if (job.ResultUnicode is not null)
-                    Log($"Braille output ({job.ResultUnicode.Length} chars)");
+
+                _state.ActiveJob = job;
+                _state.NotifyChanged();
             }
             else
             {
-                Log($"Pipeline failed: {job?.Error ?? "unknown error"}");
+                Log($"Pipeline failed: {job.Error ?? "unknown error"}");
                 _statusLabel.Text = "Failed";
                 _statusLabel.ForeColor = Color.FromArgb(0xEF, 0x44, 0x44);
             }
+        }
+        catch (Exception ex)
+        {
+            Log($"ERROR: {ex.Message}");
+            _statusLabel.Text = "Error";
+            _statusLabel.ForeColor = Color.FromArgb(0xEF, 0x44, 0x44);
+        }
+    }
+
+    private void ExtractOnly()
+    {
+        var doc = _state.ActiveDocument;
+        if (doc is null)
+        {
+            _statusLabel.Text = "No document selected. Open one with Ctrl+O.";
+            _statusLabel.ForeColor = Color.Orange;
+            return;
+        }
+
+        _logBox.Clear();
+        _statusLabel.Text = "Extracting text…";
+        _statusLabel.ForeColor = Color.FromArgb(0x6E, 0x48, 0xF0);
+        Log($"Document: {doc.Filename} ({doc.MimeType})");
+
+        try
+        {
+            var result = _api.ExtractText(doc.Id);
+            if (result is null)
+            {
+                Log("ERROR: Document not found.");
+                _statusLabel.Text = "Document not found";
+                _statusLabel.ForeColor = Color.FromArgb(0xEF, 0x44, 0x44);
+                return;
+            }
+
+            Log($"OCR engine: {result.Engine} | Pages: {result.Pages} | Chars: {result.Text.Length}");
+            LogBlock("Extracted text", result.Text);
+            _statusLabel.Text = $"Extracted {result.Text.Length} chars from {result.Pages} page(s).";
+            _statusLabel.ForeColor = Color.FromArgb(0x22, 0xC5, 0x5E);
         }
         catch (Exception ex)
         {
