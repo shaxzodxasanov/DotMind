@@ -6,8 +6,10 @@
 
 using System.Drawing.Drawing2D;
 using DotMind.Core;
+using DotMind.Desktop.Forms.Controls;
 using DotMind.Desktop.Localization;
 using DotMind.Desktop.Services;
+using DotMind.Desktop.Services.Progress;
 
 namespace DotMind.Desktop.Forms;
 
@@ -20,6 +22,7 @@ public sealed class DashboardPage : UserControl
     private readonly Label _hintLabel;
     private readonly Panel _dropZone;
     private readonly ListView _recentList;
+    private readonly ProgressPanel _uploadProgress;
 
     private Action<Type>? _navigate;
 
@@ -98,6 +101,14 @@ public sealed class DashboardPage : UserControl
         };
         _dropZone.Controls.Add(_hintLabel);
         Controls.Add(_dropZone);
+
+        // -- Upload progress (hidden until an upload starts) -----------------
+        _uploadProgress = new ProgressPanel
+        {
+            Dock = DockStyle.Top,
+            Margin = new Padding(0, 6, 0, 6),
+        };
+        Controls.Add(_uploadProgress);
 
         // -- Active document banner ------------------------------------------
         _activeDocLabel = new Label
@@ -270,20 +281,54 @@ public sealed class DashboardPage : UserControl
 
     private async Task UploadAsync(string path)
     {
+        var plan = Plans.For(ProgressAction.Upload);
+        var cts = new CancellationTokenSource();
+        _uploadProgress.Start(plan, cts);
+        EventHandler? handler = null;
+        handler = (_, _) =>
+        {
+            _uploadProgress.Cancelled -= handler!;
+            try { cts.Cancel(); } catch { /* already disposed */ }
+        };
+        _uploadProgress.Cancelled += handler;
+        var reporter = new Progress<ProgressReport>(_uploadProgress.Report);
         try
         {
-            var resp = await _api.UploadDocumentAsync(path);
-            if (resp is null) return;
+            var resp = await _api.UploadDocumentAsync(path, reporter, cts.Token);
+            if (resp is null)
+            {
+                _uploadProgress.Finish(false, "processing.error.no_doc");
+                return;
+            }
             _state.SetActiveDocument(new DocumentRead(
                 resp.Id, resp.Filename, resp.MimeType, resp.SizeBytes,
                 null, null, DateTime.UtcNow));
             await RefreshAsync();
+            _uploadProgress.Finish(true, null);
+            // Hide the panel after a short delay so the user notices the
+            // completion tick, then it gets out of the way of the file list.
+            _ = HideProgressSoonAsync();
+        }
+        catch (OperationCanceledException)
+        {
+            _uploadProgress.Finish(false, "progress.cancelled");
         }
         catch (Exception ex)
         {
+            _uploadProgress.Finish(false, "processing.error.generic");
             MessageBox.Show(this, ex.Message,
                 Strings.T("common.error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
+        finally
+        {
+            cts.Dispose();
+        }
+    }
+
+    private async Task HideProgressSoonAsync()
+    {
+        await Task.Delay(1500);
+        if (!IsDisposed) _uploadProgress.Hide();
     }
 
     private void OpenSelectedRecent()

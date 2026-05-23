@@ -24,6 +24,7 @@ using System.Text;
 using DotMind.Core;
 using DotMind.Desktop.Engine.Cloud;
 using DotMind.Desktop.Engine.Liblouis;
+using DotMind.Desktop.Services.Progress;
 
 namespace DotMind.Desktop.Engine;
 
@@ -41,8 +42,22 @@ public sealed class BookPackager
         ClaudeImageService? imageService,
         string language = "uz-latn",
         int grade = 1,
+        IProgress<ProgressReport>? progress = null,
+        int progressBaseStepIndex = 0,
         CancellationToken ct = default)
     {
+        // PackageAsync emits progress relative to a six-step plan, but the
+        // caller may use this packager as the tail of a larger plan (e.g. the
+        // "Package" UI plan reserves steps 0-1 for layout+proofread and starts
+        // packaging at step 2). progressBaseStepIndex shifts our reports into
+        // the right slot of that bigger plan.
+        const int StepMath   = 0;     // math → braille
+        const int StepDocx   = 1;     // DBT-ready DOCX
+        const int StepBrl    = 2;     // braille .brl
+        const int StepAssets = 3;     // images + tables loop
+
+        int Step(int local) => progressBaseStepIndex + local;
+
         Directory.CreateDirectory(rootDir);
 
         // Resolve chapter folder paths once so images and tables agree on
@@ -54,14 +69,19 @@ public sealed class BookPackager
         // 1) Math formulas → Russian braille via liblouis ru-math.ctb.
         //    Bake the braille directly back into the layout so the DOCX export
         //    below carries braille text where the LaTeX used to be.
+        progress?.Report(new ProgressReport(Step(StepMath), 0));
         var dbtLayout = ApplyMathBraille(layout, braille);
+        progress?.Report(new ProgressReport(Step(StepMath), 1));
 
         // 2) Whole-book DBT-ready DOCX.
+        progress?.Report(new ProgressReport(Step(StepDocx), 0));
         var bookDocxPath = Path.Combine(rootDir, "DBT_Ready_Document.docx");
         _docx.Write(bookDocxPath, dbtLayout);
+        progress?.Report(new ProgressReport(Step(StepDocx), 1));
 
         // 3) Per-chapter book braille file (kept for compatibility with
         //    embossers that prefer a single text-mode file).
+        progress?.Report(new ProgressReport(Step(StepBrl), 0));
         string? bookBrlPath = null;
         var plain = LayoutToPlainText(dbtLayout);
         if (!string.IsNullOrWhiteSpace(plain))
@@ -70,11 +90,29 @@ public sealed class BookPackager
             bookBrlPath = Path.Combine(rootDir, "DBT_Ready_Document.brl");
             await File.WriteAllTextAsync(bookBrlPath, brl, new UTF8Encoding(false), ct);
         }
+        progress?.Report(new ProgressReport(Step(StepBrl), 1));
 
-        // 4) Images: original name → <chapter>/<name>.<ext> + _description.txt.
+        // 4) Images + tables share the last "assets" step. The fraction is
+        //    advanced by (i+1)/(N+M) so the bar moves smoothly across both
+        //    sub-loops.
+        var tableCount = layout.Blocks.Count(b =>
+            b.Type == BlockType.Table && b.TableRows is { Count: > 0 });
+        var totalAssets = Math.Max(1, layout.Images.Count + tableCount);
+        var assetsDone = 0;
+
         var packaged = new List<PackagedImage>();
-        foreach (var img in layout.Images)
+        for (var i = 0; i < layout.Images.Count; i++)
         {
+            ct.ThrowIfCancellationRequested();
+            var img = layout.Images[i];
+            progress?.Report(new ProgressReport(
+                Step(StepAssets),
+                (double)assetsDone / totalAssets,
+                ItemIndex: i + 1,
+                ItemCount: layout.Images.Count,
+                DetailKey: "progress.detail.image",
+                DetailArg: img.OriginalName ?? BuildFigureBaseName(img)));
+
             var chapter = img.ChapterNumber ?? 0;
             var sectionDir = chapterDirs.TryGetValue(chapter, out var d)
                 ? d
@@ -92,6 +130,7 @@ public sealed class BookPackager
             if (imageService is not null)
             {
                 try { desc = await imageService.DescribeAsync(img.Bytes, img.MediaType, ct); }
+                catch (OperationCanceledException) { throw; }
                 catch { /* Per-image failure is non-fatal. */ }
             }
 
@@ -114,6 +153,7 @@ public sealed class BookPackager
                 DescriptionDocxPath: descTxt,
                 DescriptionBrlPath: descBrl,
                 Tactile: null));
+            assetsDone++;
         }
 
         // 5) Tables: each Table block → .xlsx + _meaning.txt under its chapter.
@@ -121,7 +161,16 @@ public sealed class BookPackager
         foreach (var block in layout.Blocks)
         {
             if (block.Type != BlockType.Table || block.TableRows is null || block.TableRows.Count == 0) continue;
+            ct.ThrowIfCancellationRequested();
             tableIndex++;
+
+            progress?.Report(new ProgressReport(
+                Step(StepAssets),
+                (double)assetsDone / totalAssets,
+                ItemIndex: tableIndex,
+                ItemCount: tableCount,
+                DetailKey: "progress.detail.table",
+                DetailArg: block.TableName ?? $"{tableIndex}-jadval"));
 
             var chapter = block.ChapterNumber ?? 0;
             var sectionDir = chapterDirs.TryGetValue(chapter, out var d)
@@ -136,8 +185,10 @@ public sealed class BookPackager
             var meaning = BuildTableMeaningText(block, tableIndex);
             var meaningPath = Path.Combine(sectionDir, name + "_meaning.txt");
             await File.WriteAllTextAsync(meaningPath, meaning, new UTF8Encoding(false), ct);
+            assetsDone++;
         }
 
+        progress?.Report(new ProgressReport(Step(StepAssets), 1));
         return new BookPackageResult(rootDir, bookDocxPath, bookBrlPath, packaged);
     }
 

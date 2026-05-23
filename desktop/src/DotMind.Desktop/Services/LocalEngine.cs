@@ -26,6 +26,7 @@ using DotMind.Desktop.Engine.Cloud;
 using DotMind.Desktop.Engine.Liblouis;
 using DotMind.Desktop.Engine.Logging;
 using DotMind.Desktop.Localization;
+using DotMind.Desktop.Services.Progress;
 
 namespace DotMind.Desktop.Services;
 
@@ -139,17 +140,38 @@ public sealed class LocalEngine
     }
 
     public async Task<DocumentUploadResponse?> UploadDocumentAsync(
-        string filePath, CancellationToken ct = default)
+        string filePath,
+        IProgress<ProgressReport>? progress = null,
+        CancellationToken ct = default)
     {
         var id = Guid.NewGuid();
         var fileName = Path.GetFileName(filePath);
         var storedPath = Path.Combine(_uploadsDir, $"{id:N}_{fileName}");
 
-        // Async file copy — no synchronous OCR / layout pass on the upload
-        // path. Pre-extraction used to hang the UI on multi-megabyte PDFs.
+        // Manual byte loop so we can emit progress as we go. Large PDFs (50MB+)
+        // used to give zero feedback during the copy; the per-chunk report
+        // also lets the UI surface an ETA via ProgressTracker.
         await using (var src = File.OpenRead(filePath))
         await using (var dst = File.Create(storedPath))
-            await src.CopyToAsync(dst, 81920, ct);
+        {
+            var total = src.Length;
+            var buffer = new byte[81920];
+            long copied = 0;
+            int read;
+            while ((read = await src.ReadAsync(buffer.AsMemory(0, buffer.Length), ct)) > 0)
+            {
+                await dst.WriteAsync(buffer.AsMemory(0, read), ct);
+                copied += read;
+                var frac = total > 0 ? (double)copied / total : 0.5;
+                progress?.Report(new ProgressReport(
+                    StepIndex: 0,
+                    StepFraction: frac,
+                    DetailKey: "progress.detail.bytes",
+                    DetailArg: FormatBytePair(copied, total)));
+            }
+        }
+
+        progress?.Report(new ProgressReport(0, 1.0));
 
         var info = new FileInfo(storedPath);
         var mime = GuessMimeType(filePath);
@@ -173,15 +195,33 @@ public sealed class LocalEngine
     /// Extract plain text from a previously uploaded document, on the thread
     /// pool. Returns null for an unknown document id.
     /// </summary>
-    public Task<OcrExtractResult?> ExtractTextAsync(Guid documentId, CancellationToken ct = default)
+    public async Task<OcrExtractResult?> ExtractTextAsync(
+        Guid documentId,
+        IProgress<ProgressReport>? progress = null,
+        CancellationToken ct = default)
     {
         if (!_documents.TryGetValue(documentId, out var doc))
-            return Task.FromResult<OcrExtractResult?>(null);
-        return Task.Run(() =>
+            return null;
+
+        var isDocx = string.Equals(
+            doc.Meta.MimeType,
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            StringComparison.OrdinalIgnoreCase);
+
+        // Step 0: open file
+        progress?.Report(new ProgressReport(0, 0));
+        var r = await Task.Run(() => _ocr.Extract(doc.StoredPath, doc.Meta.MimeType), ct);
+        progress?.Report(new ProgressReport(0, 1));
+
+        if (!isDocx)
         {
-            var r = _ocr.Extract(doc.StoredPath, doc.Meta.MimeType);
-            return (OcrExtractResult?)new OcrExtractResult(r.Text, r.Pages, r.Engine);
-        }, ct);
+            // Step 1: extract — the OCR call above already did the work, but
+            // the plan splits this into two steps so the UI doesn't sit on a
+            // single bar for the whole duration.
+            progress?.Report(new ProgressReport(1, 1));
+        }
+
+        return new OcrExtractResult(r.Text, r.Pages, r.Engine);
     }
 
     /// <summary>Synchronous helper kept for places that already block.</summary>
@@ -197,14 +237,18 @@ public sealed class LocalEngine
     /// user has not configured an API key.
     /// </summary>
     public async Task<LayoutDocument?> ExtractLayoutAsync(
-        Guid documentId, CancellationToken ct = default)
+        Guid documentId,
+        IProgress<ProgressReport>? progress = null,
+        int progressStepIndex = 0,
+        CancellationToken ct = default)
     {
         if (!_documents.TryGetValue(documentId, out var doc)) return null;
 
-        return doc.Meta.MimeType switch
+        progress?.Report(new ProgressReport(progressStepIndex, 0));
+        LayoutDocument? layout = doc.Meta.MimeType switch
         {
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                => _docxReader.Read(doc.StoredPath),
+                => await Task.Run(() => _docxReader.Read(doc.StoredPath), ct),
 
             "application/pdf" => await _layout.ExtractFromPdfAsync(
                 await File.ReadAllBytesAsync(doc.StoredPath, ct),
@@ -217,6 +261,8 @@ public sealed class LocalEngine
             _ => throw new InvalidOperationException(
                 $"Layout extraction is not supported for '{doc.Meta.MimeType}'. Upload a PDF, DOCX, or image."),
         };
+        progress?.Report(new ProgressReport(progressStepIndex, 1));
+        return layout;
     }
 
     /// <summary>Write a LayoutDocument out as a fully-formatted .docx under exports/.</summary>
@@ -235,8 +281,17 @@ public sealed class LocalEngine
     /// no Claude call. Used by the braille bundle flow to reuse the DOCX from
     /// an earlier "Convert to DOCX" run rather than paying for vision twice.
     /// </summary>
-    public Task<LayoutDocument> ReadDocxAsLayoutAsync(string docxPath, CancellationToken ct = default)
-        => Task.Run(() => _docxReader.Read(docxPath), ct);
+    public async Task<LayoutDocument> ReadDocxAsLayoutAsync(
+        string docxPath,
+        IProgress<ProgressReport>? progress = null,
+        int progressStepIndex = 0,
+        CancellationToken ct = default)
+    {
+        progress?.Report(new ProgressReport(progressStepIndex, 0));
+        var layout = await Task.Run(() => _docxReader.Read(docxPath), ct);
+        progress?.Report(new ProgressReport(progressStepIndex, 1));
+        return layout;
+    }
 
     private static string SanitiseFileName(string name)
     {
@@ -247,11 +302,18 @@ public sealed class LocalEngine
 
     // -- proofread + package -------------------------------------------------
 
-    public Task<(LayoutDocument Layout, ProofreadReport Report)> ProofreadAsync(
-        LayoutDocument layout, bool? autoApply = null, CancellationToken ct = default)
+    public async Task<(LayoutDocument Layout, ProofreadReport Report)> ProofreadAsync(
+        LayoutDocument layout,
+        bool? autoApply = null,
+        IProgress<ProgressReport>? progress = null,
+        int progressStepIndex = 0,
+        CancellationToken ct = default)
     {
         var effective = autoApply ?? _secrets.Get().AutoProofread;
-        return _proofread.ProofreadAsync(layout, effective, ct);
+        progress?.Report(new ProgressReport(progressStepIndex, 0));
+        var result = await _proofread.ProofreadAsync(layout, effective, ct);
+        progress?.Report(new ProgressReport(progressStepIndex, 1));
+        return result;
     }
 
     /// <summary>
@@ -265,6 +327,8 @@ public sealed class LocalEngine
         bool describeImages = true,
         string language = "uz-latn",
         int grade = 1,
+        IProgress<ProgressReport>? progress = null,
+        int progressBaseStepIndex = 0,
         CancellationToken ct = default)
     {
         var safeTitle = SanitiseFileName(bookTitle);
@@ -273,7 +337,9 @@ public sealed class LocalEngine
 
         var imageService = describeImages && _claude.IsConfigured ? _imageService : null;
         _logger.Info("package", $"Packaging '{bookTitle}' ({layout.Blocks.Count} blocks, {layout.Images.Count} images, describeImages={imageService is not null})");
-        var result = await _packager.PackageAsync(layout, rootDir, bookTitle, _braille, imageService, language, grade, ct);
+        var result = await _packager.PackageAsync(
+            layout, rootDir, bookTitle, _braille, imageService, language, grade,
+            progress, progressBaseStepIndex, ct);
         _logger.Info("package", $"Wrote {result.Images.Count} image bundle(s) under {result.RootDir}");
         return result;
     }
@@ -345,6 +411,18 @@ public sealed class LocalEngine
     }
 
     // -- helpers -------------------------------------------------------------
+
+    private static string FormatBytePair(long copied, long total)
+    {
+        static string F(long b)
+        {
+            if (b < 1024) return $"{b} B";
+            if (b < 1024 * 1024) return $"{b / 1024.0:0.#} KB";
+            if (b < 1024L * 1024 * 1024) return $"{b / (1024.0 * 1024):0.##} MB";
+            return $"{b / (1024.0 * 1024 * 1024):0.##} GB";
+        }
+        return total > 0 ? $"{F(copied)} / {F(total)}" : F(copied);
+    }
 
     private static string GuessMimeType(string path) => Path.GetExtension(path).ToLowerInvariant() switch
     {

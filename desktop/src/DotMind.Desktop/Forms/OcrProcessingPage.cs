@@ -6,12 +6,17 @@
 //                             packaged into chapter/section folders
 //
 // Each action runs end-to-end; user does not have to choose engines, options,
-// or sub-flags. Status and log appear in a single panel below the buttons.
-// Language / grade are picked from settings; the buttons handle defaults.
+// or sub-flags. A ProgressPanel above the log shows the operation's step
+// plan (with the current step highlighted), an overall progress bar, an
+// estimated time remaining, and a Cancel button. The Package flow auto-routes
+// DOCX inputs through the local DocxReader (no Claude call) and PDFs through
+// Claude vision; the first step label reflects the chosen path.
 
 using DotMind.Core;
+using DotMind.Desktop.Forms.Controls;
 using DotMind.Desktop.Localization;
 using DotMind.Desktop.Services;
+using DotMind.Desktop.Services.Progress;
 
 namespace DotMind.Desktop.Forms;
 
@@ -20,7 +25,7 @@ public sealed class OcrProcessingPage : UserControl
     private readonly LocalEngine _api;
     private readonly AppStateService _state;
     private readonly Label _docLabel;
-    private readonly Label _statusLabel;
+    private readonly ProgressPanel _progress;
     private readonly TextBox _logBox;
     private readonly Button[] _actionButtons;
 
@@ -83,17 +88,13 @@ public sealed class OcrProcessingPage : UserControl
         Controls.Add(actions);
         _actionButtons = [extractBtn, convertBtn, packageBtn];
 
-        // Status line
-        _statusLabel = new Label
+        // Progress panel — replaces the old single status label
+        _progress = new ProgressPanel
         {
-            Text = Strings.T("processing.status.ready"),
-            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
-            ForeColor = Color.FromArgb(0x66, 0x66, 0x88),
             Dock = DockStyle.Top,
-            Height = 30,
-            Padding = new Padding(0, 6, 0, 0),
+            Margin = new Padding(0, 6, 0, 6),
         };
-        Controls.Add(_statusLabel);
+        Controls.Add(_progress);
 
         // Log
         _logBox = new TextBox
@@ -158,12 +159,6 @@ public sealed class OcrProcessingPage : UserControl
         }
     }
 
-    private void SetStatus(string text, Color color)
-    {
-        _statusLabel.Text = text;
-        _statusLabel.ForeColor = color;
-    }
-
     private void Log(string msg) =>
         _logBox.AppendText($"[{DateTime.Now:HH:mm:ss}] {msg}{Environment.NewLine}");
 
@@ -178,9 +173,24 @@ public sealed class OcrProcessingPage : UserControl
         var doc = _state.ActiveDocument;
         if (doc is null)
         {
-            SetStatus(Strings.T("processing.no_file"), Color.FromArgb(0xEF, 0x44, 0x44));
+            _logBox.AppendText(Strings.T("processing.no_file") + Environment.NewLine);
         }
         return doc;
+    }
+
+    private (CancellationTokenSource cts, IProgress<ProgressReport> reporter) StartProgress(ProgressPlan plan)
+    {
+        var cts = new CancellationTokenSource();
+        _progress.Start(plan, cts);
+        EventHandler? handler = null;
+        handler = (_, _) =>
+        {
+            _progress.Cancelled -= handler!;
+            try { cts.Cancel(); } catch { /* already disposed */ }
+        };
+        _progress.Cancelled += handler;
+        var reporter = new Progress<ProgressReport>(_progress.Report);
+        return (cts, reporter);
     }
 
     // -- 1) Extract text only ------------------------------------------------
@@ -191,33 +201,41 @@ public sealed class OcrProcessingPage : UserControl
         if (doc is null) return;
 
         _logBox.Clear();
-        SetStatus(Strings.T("processing.status.running.extract"), Color.FromArgb(0x5B, 0xB8, 0xF5));
         Log($"{Strings.T("processing.log.file")}: {doc.Filename}");
         SetBusy(true);
+
+        var plan = Plans.For(ProgressAction.Extract, doc.MimeType);
+        var (cts, reporter) = StartProgress(plan);
         try
         {
             // ExtractTextAsync runs on the thread pool so the UI stays responsive
             // even when MinimalPdfText is chewing through a multi-megabyte PDF.
-            var result = await _api.ExtractTextAsync(doc.Id);
+            var result = await _api.ExtractTextAsync(doc.Id, reporter, cts.Token);
             if (result is null)
             {
                 Log("ERROR: " + Strings.T("processing.error.no_doc"));
-                SetStatus(Strings.T("processing.error.no_doc"), Color.FromArgb(0xEF, 0x44, 0x44));
+                _progress.Finish(false, "processing.error.no_doc");
                 return;
             }
             Log($"OCR: {result.Engine}  |  pages: {result.Pages}  |  chars: {result.Text.Length}");
             Log("");
             _logBox.AppendText(result.Text);
-            SetStatus(string.Format(Strings.T("processing.status.done.extract"), result.Pages, result.Text.Length),
-                Color.FromArgb(0x22, 0xC5, 0x5E));
+            _progress.Finish(true,
+                FormatDone("processing.status.done.extract", result.Pages, result.Text.Length));
+        }
+        catch (OperationCanceledException)
+        {
+            Log("Cancelled.");
+            _progress.Finish(false, "progress.cancelled");
         }
         catch (Exception ex)
         {
             Log($"ERROR: {ex.Message}");
-            SetStatus(Strings.T("processing.error.generic"), Color.FromArgb(0xEF, 0x44, 0x44));
+            _progress.Finish(false, "processing.error.generic");
         }
         finally
         {
+            cts.Dispose();
             SetBusy(false);
         }
     }
@@ -230,47 +248,59 @@ public sealed class OcrProcessingPage : UserControl
         if (doc is null) return;
 
         _logBox.Clear();
-        SetStatus(Strings.T("processing.status.running.convert"), Color.FromArgb(0x22, 0xC5, 0x5E));
         Log($"{Strings.T("processing.log.file")}: {doc.Filename}");
         SetBusy(true);
+
+        var plan = Plans.For(ProgressAction.Convert, doc.MimeType);
+        var (cts, reporter) = StartProgress(plan);
         try
         {
-            var layout = await _api.ExtractLayoutAsync(doc.Id);
+            var layout = await _api.ExtractLayoutAsync(
+                doc.Id, reporter, progressStepIndex: 0, ct: cts.Token);
             if (layout is null)
             {
                 Log("ERROR: " + Strings.T("processing.error.no_doc"));
-                SetStatus(Strings.T("processing.error.no_doc"), Color.FromArgb(0xEF, 0x44, 0x44));
+                _progress.Finish(false, "processing.error.no_doc");
                 return;
             }
             Log($"{layout.ExtractedBy}  |  " + string.Format(Strings.T("processing.log.blocks"), layout.Blocks.Count, layout.Images.Count));
             if (layout.Title is not null) Log($"Title: {layout.Title}");
 
+            // Step 1: DOCX export. The builder itself is synchronous and fast,
+            // but emit step boundaries so the bar visibly advances.
+            reporter.Report(new ProgressReport(1, 0));
             var baseName = Path.GetFileNameWithoutExtension(doc.Filename);
             var path = _api.ExportLayoutDocx(layout, baseName);
+            reporter.Report(new ProgressReport(1, 1));
+
             Log($"DOCX: {path}");
             // Cache the produced DOCX so the next "Braille book bundle" run
             // skips the (paid, slow) Claude vision call and reads from this
             // file instead — and picks up any edits the user makes in Word.
             _state.SetConvertedDocx(doc.Id, path);
-            SetStatus(Strings.T("processing.status.done.docx"), Color.FromArgb(0x22, 0xC5, 0x5E));
+            _progress.Finish(true, "processing.status.done.docx");
 
             try { System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{path}\""); }
             catch { /* ignore */ }
         }
+        catch (OperationCanceledException)
+        {
+            Log("Cancelled.");
+            _progress.Finish(false, "progress.cancelled");
+        }
         catch (DotMind.Desktop.Engine.Cloud.ClaudeApiException ex)
         {
             Log($"Claude API error ({ex.StatusCode}): {ex.Message}");
-            SetStatus(ex.StatusCode == 0
-                ? Strings.T("processing.error.no_key")
-                : Strings.T("processing.error.api"), Color.FromArgb(0xEF, 0x44, 0x44));
+            _progress.Finish(false, ex.StatusCode == 0 ? "processing.error.no_key" : "processing.error.api");
         }
         catch (Exception ex)
         {
             Log($"ERROR: {ex.Message}");
-            SetStatus(Strings.T("processing.error.generic"), Color.FromArgb(0xEF, 0x44, 0x44));
+            _progress.Finish(false, "processing.error.generic");
         }
         finally
         {
+            cts.Dispose();
             SetBusy(false);
         }
     }
@@ -283,69 +313,95 @@ public sealed class OcrProcessingPage : UserControl
         if (doc is null) return;
 
         _logBox.Clear();
-        SetStatus(Strings.T("processing.status.running.package"), Color.FromArgb(0x8B, 0x5C, 0xF6));
         Log($"{Strings.T("processing.log.file")}: {doc.Filename}");
         SetBusy(true);
+
+        // The package plan has 6 steps. We don't yet know the image count
+        // before the layout is extracted, so the plan factory is called twice:
+        // once with imageCount=0 (initial UI), then re-Started once we know
+        // the real count. This is a small hack but keeps the ETA honest.
+        var cachedDocx = _state.GetConvertedDocxFor(doc.Id);
+        var sourceMime = cachedDocx is not null
+            ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            : doc.MimeType;
+        var plan = Plans.For(ProgressAction.Package, sourceMime);
+        var (cts, reporter) = StartProgress(plan);
         try
         {
-            // Prefer the DOCX produced by an earlier "Convert to DOCX" pass.
-            // Re-asking Claude vision about the same PDF would cost another
-            // call and would also throw away any edits the user made in Word
-            // between the two clicks. The DocxReader path is local-only and
-            // takes milliseconds.
+            // Step 0: layout — prefer cached DOCX over re-calling Claude.
             LayoutDocument? layout;
-            var cachedDocx = _state.GetConvertedDocxFor(doc.Id);
             if (cachedDocx is not null)
             {
                 Log(Strings.T("processing.log.step.layout_from_docx"));
                 Log($"     {Path.GetFileName(cachedDocx)}");
-                layout = await _api.ReadDocxAsLayoutAsync(cachedDocx);
+                layout = await _api.ReadDocxAsLayoutAsync(
+                    cachedDocx, reporter, progressStepIndex: 0, ct: cts.Token);
             }
             else
             {
                 Log(Strings.T("processing.log.step.layout"));
-                layout = await _api.ExtractLayoutAsync(doc.Id);
+                layout = await _api.ExtractLayoutAsync(
+                    doc.Id, reporter, progressStepIndex: 0, ct: cts.Token);
             }
             if (layout is null)
             {
                 Log("ERROR: " + Strings.T("processing.error.no_doc"));
-                SetStatus(Strings.T("processing.error.no_doc"), Color.FromArgb(0xEF, 0x44, 0x44));
+                _progress.Finish(false, "processing.error.no_doc");
                 return;
             }
             Log("     " + string.Format(Strings.T("processing.log.blocks"), layout.Blocks.Count, layout.Images.Count));
 
+            // Now that we know the actual image count, rebase the plan so the
+            // bar weighting reflects reality. Rebase keeps the running plan
+            // visible (no flicker) and just swaps the weights / labels.
+            var refinedPlan = Plans.For(ProgressAction.Package, sourceMime, layout.Images.Count);
+            _progress.Rebase(refinedPlan, completedStepIndex: 1);
+
             Log(Strings.T("processing.log.step.proofread"));
-            var (fixedLayout, report) = await _api.ProofreadAsync(layout);
+            var (fixedLayout, report) = await _api.ProofreadAsync(
+                layout, autoApply: null, reporter, progressStepIndex: 1, ct: cts.Token);
             Log("     " + string.Format(Strings.T("processing.log.issues"), report.Issues.Count, report.AutoApplied));
 
             Log(Strings.T("processing.log.step.write"));
             var bookTitle = fixedLayout.Title ?? Path.GetFileNameWithoutExtension(doc.Filename);
-            var result = await _api.PackageBookAsync(fixedLayout, bookTitle, describeImages: true);
+            var result = await _api.PackageBookAsync(
+                fixedLayout, bookTitle, describeImages: true,
+                progress: reporter, progressBaseStepIndex: 2, ct: cts.Token);
 
             Log(string.Format(Strings.T("processing.log.package_done"), result.RootDir));
             Log($"  DOCX: {Path.GetFileName(result.BookDocxPath)}");
             if (result.BookBrlPath is not null) Log($"  BRL:  {Path.GetFileName(result.BookBrlPath)}");
             Log($"  Images: {result.Images.Count}");
 
-            SetStatus(Strings.T("processing.status.done.package"), Color.FromArgb(0x22, 0xC5, 0x5E));
+            _progress.Finish(true, "processing.status.done.package");
             try { System.Diagnostics.Process.Start("explorer.exe", result.RootDir); }
             catch { /* ignore */ }
+        }
+        catch (OperationCanceledException)
+        {
+            Log("Cancelled.");
+            _progress.Finish(false, "progress.cancelled");
         }
         catch (DotMind.Desktop.Engine.Cloud.ClaudeApiException ex)
         {
             Log($"Claude API error ({ex.StatusCode}): {ex.Message}");
-            SetStatus(ex.StatusCode == 0
-                ? Strings.T("processing.error.no_key")
-                : Strings.T("processing.error.api"), Color.FromArgb(0xEF, 0x44, 0x44));
+            _progress.Finish(false, ex.StatusCode == 0 ? "processing.error.no_key" : "processing.error.api");
         }
         catch (Exception ex)
         {
             Log($"ERROR: {ex.Message}");
-            SetStatus(Strings.T("processing.error.generic"), Color.FromArgb(0xEF, 0x44, 0x44));
+            _progress.Finish(false, "processing.error.generic");
         }
         finally
         {
+            cts.Dispose();
             SetBusy(false);
         }
+    }
+
+    private static string FormatDone(string key, params object[] args)
+    {
+        try { return string.Format(Strings.T(key), args); }
+        catch { return Strings.T(key); }
     }
 }
