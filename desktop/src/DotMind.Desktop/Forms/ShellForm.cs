@@ -31,7 +31,7 @@ public sealed class ShellForm : Form
         _api = api;
         _state = state;
 
-        Text = "DotMind - Braille Accessibility Platform";
+        Text = "DotMind — Brayl yordamchi";
         Size = new Size(1200, 800);
         MinimumSize = new Size(900, 600);
         StartPosition = FormStartPosition.CenterScreen;
@@ -42,15 +42,13 @@ public sealed class ShellForm : Form
 
         _entries =
         [
-            new("Dashboard",      typeof(DashboardPage),       Keys.Control | Keys.D1, "Ctrl+1"),
-            new("Processing",     typeof(OcrProcessingPage),   Keys.Control | Keys.R,  "Ctrl+R"),
-            new("Braille Reader", typeof(BrailleReaderPage),   Keys.Control | Keys.B,  "Ctrl+B"),
-            new("Image Describe", typeof(ImageDescribePage),   Keys.Control | Keys.I,  "Ctrl+I"),
-            new("Tables",         typeof(TablePage),           Keys.Control | Keys.T,  "Ctrl+T"),
-            new("Audio",          typeof(AudioPlayerPage),     Keys.Control | Keys.P,  "Ctrl+P"),
-            new("Export",         typeof(ExportPage),          Keys.Control | Keys.E,  "Ctrl+E"),
-            new("Accessibility",  typeof(AccessibilityPage),   Keys.F1,                "F1"),
-            new("Settings",       typeof(SettingsPage),        Keys.Control | Keys.Oemcomma, "Ctrl+,"),
+            new("Bosh sahifa",  typeof(DashboardPage),     Keys.Control | Keys.D1, "Ctrl+1"),
+            new("Ishlov berish", typeof(OcrProcessingPage), Keys.Control | Keys.D2, "Ctrl+2"),
+            new("Brayl o'qish",  typeof(BrailleReaderPage), Keys.Control | Keys.D3, "Ctrl+3"),
+            new("Rasm tasviri",  typeof(ImageDescribePage), Keys.Control | Keys.D4, "Ctrl+4"),
+            new("Jadvallar",     typeof(TablePage),         Keys.Control | Keys.D5, "Ctrl+5"),
+            new("Eksport",       typeof(ExportPage),        Keys.Control | Keys.D6, "Ctrl+6"),
+            new("Sozlamalar",    typeof(SettingsPage),      Keys.Control | Keys.Oemcomma, "Ctrl+,"),
         ];
 
         // --- Menu strip ---
@@ -88,7 +86,7 @@ public sealed class ShellForm : Form
         };
         docPanel.Controls.Add(new Label
         {
-            Text = "Current document",
+            Text = "Faol fayl",
             ForeColor = Color.FromArgb(0x77, 0x77, 0x99),
             Font = new Font("Segoe UI", 8f, FontStyle.Bold),
             Dock = DockStyle.Top,
@@ -97,7 +95,7 @@ public sealed class ShellForm : Form
         });
         _activeDocLabel = new Label
         {
-            Text = "(none) - Ctrl+O to open",
+            Text = "(tanlanmagan) — Ctrl+O",
             ForeColor = Color.FromArgb(0xDD, 0xDD, 0xEE),
             Font = new Font("Segoe UI", 9f),
             Dock = DockStyle.Fill,
@@ -123,7 +121,7 @@ public sealed class ShellForm : Form
         };
         _statusLabel = new Label
         {
-            Text = "Checking...",
+            Text = "Tekshirilmoqda…",
             ForeColor = Color.FromArgb(0x99, 0x99, 0xAA),
             Font = new Font("Segoe UI", 8f),
             Location = new Point(32, 6),
@@ -225,19 +223,19 @@ public sealed class ShellForm : Form
             Font = new Font("Segoe UI", 9f),
         };
 
-        // File
-        var fileMenu = new ToolStripMenuItem("&File");
-        fileMenu.DropDownItems.Add(new ToolStripMenuItem("&Open file…", null, (_, _) => OpenFileAndUpload())
+        // Fayl
+        var fileMenu = new ToolStripMenuItem("&Fayl");
+        fileMenu.DropDownItems.Add(new ToolStripMenuItem("&Faylni ochish…", null, (_, _) => OpenFileAndUpload())
         {
             ShortcutKeys = Keys.Control | Keys.O,
             ShowShortcutKeys = true,
         });
         fileMenu.DropDownItems.Add(new ToolStripSeparator());
-        fileMenu.DropDownItems.Add(new ToolStripMenuItem("E&xit", null, (_, _) => Close()));
+        fileMenu.DropDownItems.Add(new ToolStripMenuItem("&Chiqish", null, (_, _) => Close()));
         menu.Items.Add(fileMenu);
 
-        // View
-        var viewMenu = new ToolStripMenuItem("&View");
+        // Ko'rinish
+        var viewMenu = new ToolStripMenuItem("&Ko'rinish");
         foreach (var entry in _entries)
         {
             var item = new ToolStripMenuItem(entry.Name, null, (_, _) =>
@@ -253,9 +251,9 @@ public sealed class ShellForm : Form
         }
         menu.Items.Add(viewMenu);
 
-        // Window
-        var windowMenu = new ToolStripMenuItem("&Window");
-        windowMenu.DropDownItems.Add(new ToolStripMenuItem("Close &all feature windows", null,
+        // Oyna
+        var windowMenu = new ToolStripMenuItem("&Oyna");
+        windowMenu.DropDownItems.Add(new ToolStripMenuItem("&Barcha oynalarni yopish", null,
             (_, _) => CloseAllFeatureWindows())
         {
             ShortcutKeys = Keys.Control | Keys.W,
@@ -263,14 +261,14 @@ public sealed class ShellForm : Form
         });
         menu.Items.Add(windowMenu);
 
-        // Help
-        var helpMenu = new ToolStripMenuItem("&Help");
-        helpMenu.DropDownItems.Add(new ToolStripMenuItem("&Keyboard shortcuts…", null, (_, _) => ShowShortcutsDialog())
+        // Yordam
+        var helpMenu = new ToolStripMenuItem("&Yordam");
+        helpMenu.DropDownItems.Add(new ToolStripMenuItem("&Tugmalar yorlig'i…", null, (_, _) => ShowShortcutsDialog())
         {
             ShortcutKeys = Keys.F2,
             ShowShortcutKeys = true,
         });
-        helpMenu.DropDownItems.Add(new ToolStripMenuItem("&About DotMind", null, (_, _) => ShowAboutDialog()));
+        helpMenu.DropDownItems.Add(new ToolStripMenuItem("&DotMind haqida", null, (_, _) => ShowAboutDialog()));
         menu.Items.Add(helpMenu);
 
         return menu;
@@ -321,10 +319,11 @@ public sealed class ShellForm : Form
         if (_dashboard is null)
         {
             _dashboard = Program.Services.GetRequiredService<DashboardPage>();
+            _dashboard.BindNavigation(OpenFeature);
             _dashboard.Dock = DockStyle.Fill;
             _contentPanel.Controls.Add(_dashboard);
         }
-        AccessibleName = "DotMind - Dashboard";
+        AccessibleName = "DotMind — Bosh sahifa";
         Activate();
     }
 
@@ -369,8 +368,8 @@ public sealed class ShellForm : Form
     {
         using var dlg = new OpenFileDialog
         {
-            Filter = "Documents|*.pdf;*.docx;*.txt;*.md;*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.tiff|All files|*.*",
-            Title = "Open file",
+            Filter = "Hujjatlar|*.pdf;*.docx;*.txt;*.md;*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.tiff|Barchasi|*.*",
+            Title = "Faylni oching",
         };
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         _ = UploadFileAsync(dlg.FileName);
@@ -378,13 +377,13 @@ public sealed class ShellForm : Form
 
     private async Task UploadFileAsync(string path)
     {
-        SetStatus($"Uploading {Path.GetFileName(path)}…", Color.FromArgb(0x6E, 0x48, 0xF0));
+        SetStatus($"Yuklanmoqda: {Path.GetFileName(path)}…", Color.FromArgb(0x6E, 0x48, 0xF0));
         try
         {
             var resp = await _api.UploadDocumentAsync(path);
             if (resp is null)
             {
-                SetStatus("Upload failed", Color.FromArgb(0xEF, 0x44, 0x44));
+                SetStatus("Yuklab bo'lmadi", Color.FromArgb(0xEF, 0x44, 0x44));
                 return;
             }
 
@@ -392,11 +391,11 @@ public sealed class ShellForm : Form
                 resp.Id, resp.Filename, resp.MimeType, resp.SizeBytes,
                 null, null, DateTime.UtcNow);
             _state.SetActiveDocument(doc);
-            SetStatus($"Loaded: {resp.Filename}", Color.FromArgb(0x22, 0xC5, 0x5E));
+            SetStatus($"Yuklandi: {resp.Filename}", Color.FromArgb(0x22, 0xC5, 0x5E));
         }
         catch (Exception ex)
         {
-            SetStatus($"Upload failed: {ex.Message}", Color.FromArgb(0xEF, 0x44, 0x44));
+            SetStatus($"Xato: {ex.Message}", Color.FromArgb(0xEF, 0x44, 0x44));
         }
     }
 
@@ -417,7 +416,7 @@ public sealed class ShellForm : Form
         }
         else
         {
-            _activeDocLabel.Text = "(none) - Ctrl+O to open";
+            _activeDocLabel.Text = "(tanlanmagan) — Ctrl+O";
             _activeDocLabel.ForeColor = Color.FromArgb(0xDD, 0xDD, 0xEE);
         }
     }
@@ -435,23 +434,23 @@ public sealed class ShellForm : Form
     {
         var lines = new List<string>
         {
-            "Ctrl+O          Open file (upload immediately)",
-            "Ctrl+W          Close all feature windows",
-            "F2              This dialog",
+            "Ctrl+O          Faylni ochish",
+            "Ctrl+W          Barcha qo'shimcha oynalarni yopish",
+            "F2              Ushbu oyna",
             "",
-            "Navigation:",
+            "Navigatsiya:",
         };
         foreach (var e in _entries)
             lines.Add($"{e.ShortcutLabel,-15} {e.Name}");
         lines.Add("");
-        lines.Add("Ctrl+1..9       Quick-nav to sidebar item N");
-        lines.Add("Esc             Close current feature window");
+        lines.Add("Ctrl+1..6       Tezkor o'tish");
+        lines.Add("Esc             Joriy oynani yopish");
         lines.Add("");
-        lines.Add("You can also drag a file onto the window to open it.");
+        lines.Add("Faylni oynaga sudrab tashlasangiz ham yuklanadi.");
 
         using var dlg = new Form
         {
-            Text = "Keyboard shortcuts",
+            Text = "Tugmalar yorlig'i",
             Size = new Size(420, 480),
             StartPosition = FormStartPosition.CenterParent,
             MinimizeBox = false,
@@ -476,8 +475,8 @@ public sealed class ShellForm : Form
     private void ShowAboutDialog()
     {
         MessageBox.Show(this,
-            "DotMind\nBraille Accessibility Platform\n\nLocal engine - no backend required.",
-            "About DotMind",
+            "DotMind\nBrayl yordamchi vosita\n\nLokal ish — backend talab qilinmaydi.",
+            "DotMind haqida",
             MessageBoxButtons.OK,
             MessageBoxIcon.Information);
     }
@@ -488,11 +487,11 @@ public sealed class ShellForm : Form
         {
             var health = await _api.GetHealthAsync();
             _state.BackendHealth = health;
-            SetStatus("Local engine ready", Color.FromArgb(0x22, 0xC5, 0x5E));
+            SetStatus("Vosita tayyor", Color.FromArgb(0x22, 0xC5, 0x5E));
         }
         catch
         {
-            SetStatus("Engine degraded", Color.FromArgb(0xF5, 0x9E, 0x0B));
+            SetStatus("Vosita to'liq tayyor emas", Color.FromArgb(0xF5, 0x9E, 0x0B));
         }
     }
 }

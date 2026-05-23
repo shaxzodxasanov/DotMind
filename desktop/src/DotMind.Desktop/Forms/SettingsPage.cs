@@ -25,7 +25,7 @@ public sealed class SettingsPage : UserControl
 
         var title = new Label
         {
-            Text = "Settings",
+            Text = "Sozlamalar",
             Font = new Font("Segoe UI", 18f, FontStyle.Bold),
             ForeColor = Color.FromArgb(0x0E, 0x0B, 0x1F),
             Dock = DockStyle.Top,
@@ -34,7 +34,7 @@ public sealed class SettingsPage : UserControl
         Controls.Add(title);
 
         // Data folder
-        Controls.Add(new Label { Text = "Local data folder:", Dock = DockStyle.Top, Height = 24, Font = new Font("Segoe UI", 10f, FontStyle.Bold) });
+        Controls.Add(new Label { Text = "Lokal ma'lumot papkasi:", Dock = DockStyle.Top, Height = 24, Font = new Font("Segoe UI", 10f, FontStyle.Bold) });
         _dataDirBox = new TextBox
         {
             Text = _api.DataDir,
@@ -49,7 +49,7 @@ public sealed class SettingsPage : UserControl
         // Integrations
         Controls.Add(new Label
         {
-            Text = "Local engines:",
+            Text = "Vositalar holati:",
             Dock = DockStyle.Top,
             Height = 32,
             Font = new Font("Segoe UI", 10f, FontStyle.Bold),
@@ -67,15 +67,15 @@ public sealed class SettingsPage : UserControl
             BorderStyle = BorderStyle.FixedSingle,
             BackColor = Color.White,
         };
-        _integrationsListView.Columns.Add("Service", 120);
-        _integrationsListView.Columns.Add("Engine", 200);
-        _integrationsListView.Columns.Add("Status", 100);
+        _integrationsListView.Columns.Add("Xizmat", 120);
+        _integrationsListView.Columns.Add("Vosita", 200);
+        _integrationsListView.Columns.Add("Holat", 100);
         Controls.Add(_integrationsListView);
 
         // -- Secrets (Claude key + Liblouis path) -----------------------------
         Controls.Add(new Label
         {
-            Text = "Claude API key:",
+            Text = "Claude API kalit:",
             Dock = DockStyle.Top,
             Height = 32,
             Font = new Font("Segoe UI", 10f, FontStyle.Bold),
@@ -92,7 +92,7 @@ public sealed class SettingsPage : UserControl
         Controls.Add(_claudeKeyBox);
         Controls.Add(new Label
         {
-            Text = "Stored DPAPI-encrypted under %LOCALAPPDATA%\\DotMind. Never leaves this user/machine.",
+            Text = "DPAPI bilan shifrlangan holda %LOCALAPPDATA%\\DotMind ichida saqlanadi. Boshqa foydalanuvchi/kompyuterda ochilmaydi.",
             Dock = DockStyle.Top,
             Height = 18,
             ForeColor = Color.FromArgb(0x77, 0x77, 0x99),
@@ -101,7 +101,7 @@ public sealed class SettingsPage : UserControl
 
         Controls.Add(new Label
         {
-            Text = "Liblouis folder (contains liblouis.dll + tables/):",
+            Text = "Liblouis papkasi (liblouis.dll + tables/ joylashgan joy):",
             Dock = DockStyle.Top,
             Height = 32,
             Font = new Font("Segoe UI", 10f, FontStyle.Bold),
@@ -112,11 +112,11 @@ public sealed class SettingsPage : UserControl
         {
             Dock = DockStyle.Fill,
             Font = new Font("Segoe UI", 10f),
-            PlaceholderText = "C:\\Program Files\\liblouis  (leave empty to use built-in C# engine)",
+            PlaceholderText = "C:\\Program Files\\liblouis  (bo'sh qoldirilsa ichki C# vositadan foydalanadi)",
         };
         var browseBtn = new Button
         {
-            Text = "Browse…",
+            Text = "Tanlash…",
             Width = 100,
             Dock = DockStyle.Right,
             FlatStyle = FlatStyle.Flat,
@@ -130,7 +130,7 @@ public sealed class SettingsPage : UserControl
         {
             using var dlg = new FolderBrowserDialog
             {
-                Description = "Select the liblouis install folder",
+                Description = "Liblouis o'rnatilgan papkani tanlang",
                 ShowNewFolderButton = false,
             };
             if (dlg.ShowDialog(this) == DialogResult.OK)
@@ -148,14 +148,14 @@ public sealed class SettingsPage : UserControl
             WrapContents = false,
             Padding = new Padding(0, 12, 0, 4),
         };
-        _offlineCheck = new CheckBox { Text = "Offline Mode", Width = 130, Height = 28 };
-        _cloudSyncCheck = new CheckBox { Text = "Cloud Sync", Width = 130, Height = 28 };
+        _offlineCheck = new CheckBox { Text = "Offlayn rejim", Width = 140, Height = 28 };
+        _cloudSyncCheck = new CheckBox { Text = "Bulutga sinxronlash", Width = 160, Height = 28 };
         _autoProofreadCheck = new CheckBox
         {
-            Text = "Auto-apply proofread",
-            Width = 180,
+            Text = "Tekshiruvni avto-qabul qilish",
+            Width = 220,
             Height = 28,
-            AccessibleName = "When enabled, Claude proofread suggestions are applied automatically",
+            AccessibleName = "Yoqilsa, Claude tekshiruv takliflari avtomatik qabul qilinadi",
         };
         togglePanel.Controls.AddRange([_offlineCheck, _cloudSyncCheck, _autoProofreadCheck]);
         Controls.Add(togglePanel);
@@ -165,7 +165,7 @@ public sealed class SettingsPage : UserControl
 
         var refreshBtn = new Button
         {
-            Text = "Refresh",
+            Text = "Yangilash",
             Width = 120,
             Height = 40,
             FlatStyle = FlatStyle.Flat,
@@ -181,7 +181,7 @@ public sealed class SettingsPage : UserControl
 
         var saveBtn = new Button
         {
-            Text = "Save",
+            Text = "Saqlash",
             Width = 120,
             Height = 40,
             FlatStyle = FlatStyle.Flat,
@@ -196,7 +196,7 @@ public sealed class SettingsPage : UserControl
 
         var openBtn = new Button
         {
-            Text = "Open folder",
+            Text = "Papkani ochish",
             Width = 120,
             Height = 40,
             FlatStyle = FlatStyle.Flat,
@@ -238,9 +238,9 @@ public sealed class SettingsPage : UserControl
             if (health is null) { _statusLabel.Text = "Engine unavailable."; _statusLabel.ForeColor = Color.Orange; return; }
 
             var i = health.Integrations;
-            _integrationsListView.Items.Add(new ListViewItem(["AI", i.Ai.Name, i.Ai.Live ? "Live" : "Stub"]));
-            _integrationsListView.Items.Add(new ListViewItem(["OCR", i.Ocr.Name, i.Ocr.Live ? "Live" : "Stub"]));
-            _integrationsListView.Items.Add(new ListViewItem(["Braille", i.Braille.Engine, i.Braille.Live ? "Live" : "Stub"]));
+            _integrationsListView.Items.Add(new ListViewItem(["AI", i.Ai.Name, i.Ai.Live ? "Faol" : "Lokal"]));
+            _integrationsListView.Items.Add(new ListViewItem(["OCR", i.Ocr.Name, i.Ocr.Live ? "Faol" : "Lokal"]));
+            _integrationsListView.Items.Add(new ListViewItem(["Brayl", i.Braille.Engine, i.Braille.Live ? "Faol" : "Lokal"]));
 
             var settings = await _api.GetSettingsAsync();
             if (settings is not null)
@@ -257,7 +257,7 @@ public sealed class SettingsPage : UserControl
             _statusLabel.Text = $"DotMind {health.Version} ({health.Env})";
             _statusLabel.ForeColor = Color.FromArgb(0x22, 0xC5, 0x5E);
         }
-        catch (Exception ex) { _statusLabel.Text = $"Refresh failed: {ex.Message}"; _statusLabel.ForeColor = Color.Orange; }
+        catch (Exception ex) { _statusLabel.Text = $"Yangilab bo'lmadi: {ex.Message}"; _statusLabel.ForeColor = Color.Orange; }
     }
 
     private async Task SaveAsync()
@@ -278,13 +278,13 @@ public sealed class SettingsPage : UserControl
                 AutoProofread = _autoProofreadCheck.Checked,
             });
 
-            _statusLabel.Text = "Settings saved!";
+            _statusLabel.Text = "Sozlamalar saqlandi.";
             _statusLabel.ForeColor = Color.FromArgb(0x22, 0xC5, 0x5E);
             await RefreshAsync();
         }
         catch (Exception ex)
         {
-            _statusLabel.Text = $"Save failed: {ex.Message}";
+            _statusLabel.Text = $"Saqlab bo'lmadi: {ex.Message}";
             _statusLabel.ForeColor = Color.FromArgb(0xEF, 0x44, 0x44);
         }
     }

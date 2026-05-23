@@ -1,4 +1,14 @@
-using DotMind.Core;
+// Workflow page: three clear actions for the active document.
+//
+//   1) Matn ajratib olish   — OCR / DOCX read, shows plain text
+//   2) Word'ga aylantirish  — full Claude layout + DocxBuilder
+//   3) Brayl kitob to'plami — layout + proofread + image describe + tactile,
+//                             packaged into chapter/section folders
+//
+// Each action runs end-to-end; user does not have to choose engines, options,
+// or sub-flags. Status and log appear in a single panel below the buttons.
+// Language / grade are picked from settings; the buttons handle defaults.
+
 using DotMind.Desktop.Services;
 
 namespace DotMind.Desktop.Forms;
@@ -7,487 +17,311 @@ public sealed class OcrProcessingPage : UserControl
 {
     private readonly LocalEngine _api;
     private readonly AppStateService _state;
-    private readonly ComboBox _langCombo;
-    private readonly NumericUpDown _gradeNum;
-    private readonly CheckBox _ocrCheck;
-    private readonly CheckBox _aiCleanCheck;
-    private readonly CheckBox _formulaCheck;
-    private readonly CheckBox _tableCheck;
-    private readonly TextBox _logBox;
+    private readonly Label _docLabel;
     private readonly Label _statusLabel;
+    private readonly TextBox _logBox;
+    private readonly Button[] _actionButtons;
 
     public OcrProcessingPage(LocalEngine api, AppStateService state)
     {
         _api = api;
         _state = state;
-        Padding = new Padding(32);
+        Padding = new Padding(28);
+        BackColor = Color.FromArgb(0xF6, 0xF4, 0xFE);
 
+        // Title
         var title = new Label
         {
-            Text = "OCR Processing Pipeline",
-            Font = new Font("Segoe UI", 18f, FontStyle.Bold),
+            Text = "Ishlov berish",
+            Font = new Font("Segoe UI", 20f, FontStyle.Bold),
             ForeColor = Color.FromArgb(0x0E, 0x0B, 0x1F),
             Dock = DockStyle.Top,
-            Height = 48,
+            Height = 44,
         };
         Controls.Add(title);
 
-        // Options panel
-        var optPanel = new FlowLayoutPanel
+        _docLabel = new Label
+        {
+            Text = "",
+            Font = new Font("Segoe UI", 10f),
+            ForeColor = Color.FromArgb(0x44, 0x44, 0x66),
+            Dock = DockStyle.Top,
+            Height = 28,
+        };
+        Controls.Add(_docLabel);
+
+        // Three big action cards
+        var actions = new FlowLayoutPanel
         {
             Dock = DockStyle.Top,
             Height = 130,
-            WrapContents = true,
             Padding = new Padding(0, 8, 0, 8),
-        };
-
-        optPanel.Controls.Add(new Label { Text = "Language:", Width = 70, Height = 30, TextAlign = ContentAlignment.MiddleLeft });
-        _langCombo = new ComboBox { Width = 130, DropDownStyle = ComboBoxStyle.DropDownList };
-        _langCombo.Items.AddRange(["uz-latn", "uz-cyrl", "en-us-g1", "en-us-g2", "math"]);
-        _langCombo.SelectedIndex = 0;
-        optPanel.Controls.Add(_langCombo);
-
-        optPanel.Controls.Add(new Label { Text = "  Grade:", Width = 60, Height = 30, TextAlign = ContentAlignment.MiddleLeft });
-        _gradeNum = new NumericUpDown { Width = 60, Minimum = 1, Maximum = 3, Value = 1 };
-        optPanel.Controls.Add(_gradeNum);
-
-        optPanel.Controls.Add(new Label { Width = 400, Height = 1 }); // line break
-
-        _ocrCheck = new CheckBox
-        {
-            Text = "Run OCR (PDF → text)",
-            Checked = true,
-            Width = 180,
-            Height = 28,
-            AccessibleName = "Run OCR to extract text from the document",
-        };
-        _aiCleanCheck = new CheckBox { Text = "AI Text Cleanup", Checked = true, Width = 140, Height = 28 };
-        _formulaCheck = new CheckBox { Text = "Detect Formulas", Checked = true, Width = 140, Height = 28 };
-        _tableCheck = new CheckBox { Text = "Detect Tables", Checked = true, Width = 140, Height = 28 };
-        optPanel.Controls.AddRange([_ocrCheck, _aiCleanCheck, _formulaCheck, _tableCheck]);
-        Controls.Add(optPanel);
-
-        // Buttons row
-        var btnRow = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Top,
-            Height = 50,
             WrapContents = false,
-            Padding = new Padding(0, 4, 0, 4),
         };
 
-        var runBtn = new Button
-        {
-            Text = "Run Pipeline",
-            Width = 180,
-            Height = 40,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(0x6E, 0x48, 0xF0),
-            ForeColor = Color.White,
-            Font = new Font("Segoe UI", 11f, FontStyle.Bold),
-            Cursor = Cursors.Hand,
-            Margin = new Padding(0, 0, 8, 0),
-        };
-        runBtn.FlatAppearance.BorderSize = 0;
-        runBtn.Click += async (_, _) => await RunAsync();
-        btnRow.Controls.Add(runBtn);
-
-        var extractBtn = new Button
-        {
-            Text = "Extract text only",
-            Width = 160,
-            Height = 40,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(0x5B, 0xB8, 0xF5),
-            ForeColor = Color.White,
-            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
-            Cursor = Cursors.Hand,
-            AccessibleName = "Extract text from the document without running the full braille pipeline",
-        };
-        extractBtn.FlatAppearance.BorderSize = 0;
+        var extractBtn = MakeActionButton(
+            "📝  Matn ajratib olish",
+            "PDF/DOCX/rasmdan oddiy matnni tezkor o'qib chiqarish",
+            Color.FromArgb(0x5B, 0xB8, 0xF5));
         extractBtn.Click += (_, _) => ExtractOnly();
-        btnRow.Controls.Add(extractBtn);
 
-        var convertBtn = new Button
-        {
-            Text = "Convert to DOCX (Claude)",
-            Width = 220,
-            Height = 40,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(0x22, 0xC5, 0x5E),
-            ForeColor = Color.White,
-            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
-            Cursor = Cursors.Hand,
-            Margin = new Padding(8, 0, 0, 0),
-            AccessibleName = "Send the document to Claude vision and save a formatted DOCX",
-        };
-        convertBtn.FlatAppearance.BorderSize = 0;
+        var convertBtn = MakeActionButton(
+            "📘  Word'ga aylantirish",
+            "Sarlavhalar, jadval, rasm bilan formatlangan DOCX (Claude vision)",
+            Color.FromArgb(0x22, 0xC5, 0x5E));
         convertBtn.Click += async (_, _) => await ConvertToDocxAsync();
-        btnRow.Controls.Add(convertBtn);
 
-        var proofBtn = new Button
-        {
-            Text = "Proofread + DOCX",
-            Width = 180,
-            Height = 40,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(0xF5, 0x9E, 0x0B),
-            ForeColor = Color.White,
-            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
-            Cursor = Cursors.Hand,
-            Margin = new Padding(8, 0, 0, 0),
-            AccessibleName = "Extract layout, run a Claude proofread pass, then save DOCX",
-        };
-        proofBtn.FlatAppearance.BorderSize = 0;
-        proofBtn.Click += async (_, _) => await ProofreadAndConvertAsync();
-        btnRow.Controls.Add(proofBtn);
-
-        var packageBtn = new Button
-        {
-            Text = "Package Book",
-            Width = 160,
-            Height = 40,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(0x8B, 0x5C, 0xF6),
-            ForeColor = Color.White,
-            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
-            Cursor = Cursors.Hand,
-            Margin = new Padding(8, 0, 0, 0),
-            AccessibleName = "Extract layout and emit a chapter/section folder tree with figures and tactile graphics",
-        };
-        packageBtn.FlatAppearance.BorderSize = 0;
+        var packageBtn = MakeActionButton(
+            "⠿  Brayl kitob to'plami",
+            "Bob/bo'lim papkalar, rasm tasviri, nuqtali grafika, brayl matn",
+            Color.FromArgb(0x8B, 0x5C, 0xF6));
         packageBtn.Click += async (_, _) => await PackageBookAsync();
-        btnRow.Controls.Add(packageBtn);
 
-        Controls.Add(btnRow);
+        actions.Controls.AddRange([extractBtn, convertBtn, packageBtn]);
+        Controls.Add(actions);
+        _actionButtons = [extractBtn, convertBtn, packageBtn];
 
+        // Status line
         _statusLabel = new Label
         {
-            Text = "",
+            Text = "Tayyor.",
+            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+            ForeColor = Color.FromArgb(0x66, 0x66, 0x88),
             Dock = DockStyle.Top,
-            Height = 28,
-            Font = new Font("Segoe UI", 10f),
-            ForeColor = Color.FromArgb(0x6E, 0x48, 0xF0),
+            Height = 30,
+            Padding = new Padding(0, 6, 0, 0),
         };
         Controls.Add(_statusLabel);
 
+        // Log
         _logBox = new TextBox
         {
-            Dock = DockStyle.Fill,
             Multiline = true,
             ReadOnly = true,
             ScrollBars = ScrollBars.Vertical,
-            BackColor = Color.FromArgb(0x1E, 0x1B, 0x2F),
-            ForeColor = Color.FromArgb(0x88, 0xFF, 0x88),
-            Font = new Font("Consolas", 10f),
-            BorderStyle = BorderStyle.None,
+            Dock = DockStyle.Fill,
+            Font = new Font("Consolas", 9.5f),
+            BackColor = Color.White,
+            BorderStyle = BorderStyle.FixedSingle,
         };
         Controls.Add(_logBox);
+
+        VisibleChanged += (_, _) => { if (Visible) UpdateDocLabel(); };
+        _state.StateChanged += UpdateDocLabel;
+    }
+
+    private static Button MakeActionButton(string text, string subtitle, Color color)
+    {
+        var btn = new Button
+        {
+            Width = 260,
+            Height = 110,
+            Margin = new Padding(0, 0, 12, 0),
+            FlatStyle = FlatStyle.Flat,
+            BackColor = color,
+            ForeColor = Color.White,
+            Font = new Font("Segoe UI", 11f, FontStyle.Bold),
+            TextAlign = ContentAlignment.TopLeft,
+            Padding = new Padding(14, 14, 10, 10),
+            Cursor = Cursors.Hand,
+            Text = text,
+            AccessibleName = $"{text} — {subtitle}",
+        };
+        btn.FlatAppearance.BorderSize = 0;
+
+        var sub = new Label
+        {
+            Text = subtitle,
+            Font = new Font("Segoe UI", 9f),
+            ForeColor = Color.FromArgb(0xEE, 0xEE, 0xFF),
+            BackColor = Color.Transparent,
+            Location = new Point(14, 50),
+            Size = new Size(232, 48),
+        };
+        btn.Controls.Add(sub);
+        return btn;
+    }
+
+    private void UpdateDocLabel()
+    {
+        if (_state.ActiveDocument is { } doc)
+        {
+            _docLabel.Text = $"Faol fayl:  {doc.Filename}   ({doc.MimeType})";
+            _docLabel.ForeColor = Color.FromArgb(0x22, 0xC5, 0x5E);
+        }
+        else
+        {
+            _docLabel.Text = "Fayl tanlanmagan. Dashboard sahifasidan oching yoki Ctrl+O bosing.";
+            _docLabel.ForeColor = Color.FromArgb(0xEF, 0x44, 0x44);
+        }
+    }
+
+    private void SetStatus(string text, Color color)
+    {
+        _statusLabel.Text = text;
+        _statusLabel.ForeColor = color;
     }
 
     private void Log(string msg) =>
         _logBox.AppendText($"[{DateTime.Now:HH:mm:ss}] {msg}{Environment.NewLine}");
 
-    private void LogBlock(string label, string text)
+    private void SetBusy(bool busy)
     {
-        _logBox.AppendText($"--- {label} ---{Environment.NewLine}");
-        _logBox.AppendText(text);
-        if (!text.EndsWith('\n')) _logBox.AppendText(Environment.NewLine);
-        _logBox.AppendText($"--- end {label} ---{Environment.NewLine}");
+        foreach (var b in _actionButtons) b.Enabled = !busy;
+        Cursor = busy ? Cursors.WaitCursor : Cursors.Default;
     }
 
-    private async Task RunAsync()
+    private DotMind.Core.DocumentRead? RequireDoc()
     {
         var doc = _state.ActiveDocument;
         if (doc is null)
         {
-            _statusLabel.Text = "No document selected. Open one with Ctrl+O.";
-            _statusLabel.ForeColor = Color.Orange;
-            return;
+            SetStatus("Fayl tanlanmagan.", Color.FromArgb(0xEF, 0x44, 0x44));
         }
-
-        _logBox.Clear();
-        _statusLabel.Text = "Running pipeline...";
-        _statusLabel.ForeColor = Color.FromArgb(0x6E, 0x48, 0xF0);
-        Log($"Document: {doc.Filename} ({doc.MimeType})");
-        Log($"Language: {_langCombo.Text} | Grade: {_gradeNum.Value}");
-        Log($"OCR: {_ocrCheck.Checked} | AI Clean: {_aiCleanCheck.Checked} | Formulas: {_formulaCheck.Checked} | Tables: {_tableCheck.Checked}");
-
-        try
-        {
-            var req = new PipelineRunRequest(
-                _langCombo.Text,
-                (int)_gradeNum.Value,
-                _ocrCheck.Checked,
-                _aiCleanCheck.Checked,
-                _formulaCheck.Checked,
-                _tableCheck.Checked);
-
-            Log("Running pipeline…");
-            var job = await _api.RunPipelineAsync(doc.Id, req);
-            if (job is null) { Log("ERROR: No response from engine."); return; }
-
-            Log($"Job: {job.Id} | Status: {job.Status}");
-
-            if (job.Status == "done")
-            {
-                Log($"OCR engine: {job.OcrEngine ?? "(skipped)"} | Pages: {job.OcrPages} | Chars: {job.OcrText?.Length ?? 0}");
-                if (!string.IsNullOrWhiteSpace(job.OcrText))
-                    LogBlock("OCR text", job.OcrText);
-
-                if (!string.IsNullOrEmpty(job.CleanedText) && job.CleanedText != job.OcrText)
-                    LogBlock("Cleaned text", job.CleanedText);
-
-                Log($"Braille output: {job.ResultUnicode?.Length ?? 0} chars");
-                _statusLabel.Text = "Done!";
-                _statusLabel.ForeColor = Color.FromArgb(0x22, 0xC5, 0x5E);
-
-                _state.ActiveJob = job;
-                _state.NotifyChanged();
-            }
-            else
-            {
-                Log($"Pipeline failed: {job.Error ?? "unknown error"}");
-                _statusLabel.Text = "Failed";
-                _statusLabel.ForeColor = Color.FromArgb(0xEF, 0x44, 0x44);
-            }
-        }
-        catch (Exception ex)
-        {
-            Log($"ERROR: {ex.Message}");
-            _statusLabel.Text = "Error";
-            _statusLabel.ForeColor = Color.FromArgb(0xEF, 0x44, 0x44);
-        }
+        return doc;
     }
+
+    // -- 1) Extract text only ------------------------------------------------
 
     private void ExtractOnly()
     {
-        var doc = _state.ActiveDocument;
-        if (doc is null)
-        {
-            _statusLabel.Text = "No document selected. Open one with Ctrl+O.";
-            _statusLabel.ForeColor = Color.Orange;
-            return;
-        }
+        var doc = RequireDoc();
+        if (doc is null) return;
 
         _logBox.Clear();
-        _statusLabel.Text = "Extracting text…";
-        _statusLabel.ForeColor = Color.FromArgb(0x6E, 0x48, 0xF0);
-        Log($"Document: {doc.Filename} ({doc.MimeType})");
-
+        SetStatus("Matn ajratib olinmoqda…", Color.FromArgb(0x5B, 0xB8, 0xF5));
+        Log($"Fayl: {doc.Filename}");
+        SetBusy(true);
         try
         {
             var result = _api.ExtractText(doc.Id);
             if (result is null)
             {
-                Log("ERROR: Document not found.");
-                _statusLabel.Text = "Document not found";
-                _statusLabel.ForeColor = Color.FromArgb(0xEF, 0x44, 0x44);
+                Log("XATO: hujjat topilmadi.");
+                SetStatus("Hujjat topilmadi.", Color.FromArgb(0xEF, 0x44, 0x44));
                 return;
             }
-
-            Log($"OCR engine: {result.Engine} | Pages: {result.Pages} | Chars: {result.Text.Length}");
-            LogBlock("Extracted text", result.Text);
-            _statusLabel.Text = $"Extracted {result.Text.Length} chars from {result.Pages} page(s).";
-            _statusLabel.ForeColor = Color.FromArgb(0x22, 0xC5, 0x5E);
+            Log($"OCR vositasi: {result.Engine}  |  Sahifalar: {result.Pages}  |  Belgilar: {result.Text.Length}");
+            Log("");
+            _logBox.AppendText(result.Text);
+            SetStatus($"Tayyor — {result.Pages} sahifa, {result.Text.Length} belgi.",
+                Color.FromArgb(0x22, 0xC5, 0x5E));
         }
         catch (Exception ex)
         {
-            Log($"ERROR: {ex.Message}");
-            _statusLabel.Text = "Error";
-            _statusLabel.ForeColor = Color.FromArgb(0xEF, 0x44, 0x44);
+            Log($"XATO: {ex.Message}");
+            SetStatus("Xato yuz berdi.", Color.FromArgb(0xEF, 0x44, 0x44));
+        }
+        finally
+        {
+            SetBusy(false);
         }
     }
+
+    // -- 2) Convert to DOCX --------------------------------------------------
 
     private async Task ConvertToDocxAsync()
     {
-        var doc = _state.ActiveDocument;
-        if (doc is null)
-        {
-            _statusLabel.Text = "No document selected. Open one with Ctrl+O.";
-            _statusLabel.ForeColor = Color.Orange;
-            return;
-        }
+        var doc = RequireDoc();
+        if (doc is null) return;
 
         _logBox.Clear();
-        _statusLabel.Text = "Extracting layout via Claude…";
-        _statusLabel.ForeColor = Color.FromArgb(0x6E, 0x48, 0xF0);
-        Log($"Document: {doc.Filename} ({doc.MimeType})");
-
+        SetStatus("Word'ga aylantirilmoqda… (Claude vision)", Color.FromArgb(0x22, 0xC5, 0x5E));
+        Log($"Fayl: {doc.Filename}");
+        SetBusy(true);
         try
         {
             var layout = await _api.ExtractLayoutAsync(doc.Id);
             if (layout is null)
             {
-                Log("ERROR: Document not found.");
-                _statusLabel.Text = "Document not found";
-                _statusLabel.ForeColor = Color.FromArgb(0xEF, 0x44, 0x44);
+                Log("XATO: hujjat topilmadi.");
+                SetStatus("Hujjat topilmadi.", Color.FromArgb(0xEF, 0x44, 0x44));
                 return;
             }
-
-            Log($"Extracted by: {layout.ExtractedBy} | Blocks: {layout.Blocks.Count} | Images: {layout.Images.Count}");
-            if (layout.Title is not null) Log($"Title: {layout.Title}");
+            Log($"Vosita: {layout.ExtractedBy}  |  Bloklar: {layout.Blocks.Count}  |  Rasmlar: {layout.Images.Count}");
+            if (layout.Title is not null) Log($"Sarlavha: {layout.Title}");
 
             var baseName = Path.GetFileNameWithoutExtension(doc.Filename);
             var path = _api.ExportLayoutDocx(layout, baseName);
-            Log($"Saved DOCX: {path}");
-            _statusLabel.Text = "DOCX exported";
-            _statusLabel.ForeColor = Color.FromArgb(0x22, 0xC5, 0x5E);
-
-            // Reveal the file so the user can open it immediately.
-            try { System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{path}\""); }
-            catch { /* ignore */ }
-        }
-        catch (DotMind.Desktop.Engine.Cloud.ClaudeApiException ex)
-        {
-            Log($"Claude API error ({ex.StatusCode}): {ex.Message}");
-            _statusLabel.Text = ex.StatusCode == 0
-                ? "Claude API key missing — open Settings"
-                : "Claude API error";
-            _statusLabel.ForeColor = Color.FromArgb(0xEF, 0x44, 0x44);
-        }
-        catch (Exception ex)
-        {
-            Log($"ERROR: {ex.Message}");
-            _statusLabel.Text = "Error";
-            _statusLabel.ForeColor = Color.FromArgb(0xEF, 0x44, 0x44);
-        }
-    }
-
-    private async Task ProofreadAndConvertAsync()
-    {
-        var doc = _state.ActiveDocument;
-        if (doc is null)
-        {
-            _statusLabel.Text = "No document selected. Open one with Ctrl+O.";
-            _statusLabel.ForeColor = Color.Orange;
-            return;
-        }
-
-        _logBox.Clear();
-        _statusLabel.Text = "Layout → proofread → DOCX…";
-        _statusLabel.ForeColor = Color.FromArgb(0xF5, 0x9E, 0x0B);
-        Log($"Document: {doc.Filename} ({doc.MimeType})");
-
-        try
-        {
-            var layout = await _api.ExtractLayoutAsync(doc.Id);
-            if (layout is null)
-            {
-                Log("ERROR: Document not found.");
-                _statusLabel.Text = "Document not found";
-                _statusLabel.ForeColor = Color.FromArgb(0xEF, 0x44, 0x44);
-                return;
-            }
-
-            Log($"Extracted: {layout.Blocks.Count} blocks, {layout.Images.Count} images.");
-            Log("Running proofread pass…");
-
-            var (fixedLayout, report) = await _api.ProofreadAsync(layout);
-            Log($"Proofread model: {report.Model} | Issues: {report.Issues.Count} | Auto-applied: {report.AutoApplied}");
-
-            foreach (var issue in report.Issues.Take(50))
-            {
-                Log($"  [{issue.BlockIndex}] {issue.Kind}: \"{Truncate(issue.Original, 60)}\" → \"{Truncate(issue.Suggestion, 60)}\"  ({issue.Explanation})");
-            }
-            if (report.Issues.Count > 50)
-                Log($"  …and {report.Issues.Count - 50} more (full list in the log file).");
-
-            var baseName = Path.GetFileNameWithoutExtension(doc.Filename) + "_proofread";
-            var path = _api.ExportLayoutDocx(fixedLayout, baseName);
-            Log($"Saved DOCX: {path}");
-
-            _statusLabel.Text = report.AutoApplied
-                ? $"Auto-applied {report.Issues.Count} change(s). DOCX saved."
-                : $"Found {report.Issues.Count} issue(s). DOCX saved (suggestions not applied — enable Auto-apply in Settings).";
-            _statusLabel.ForeColor = Color.FromArgb(0x22, 0xC5, 0x5E);
+            Log($"DOCX saqlandi: {path}");
+            SetStatus("DOCX tayyor.", Color.FromArgb(0x22, 0xC5, 0x5E));
 
             try { System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{path}\""); }
             catch { /* ignore */ }
         }
         catch (DotMind.Desktop.Engine.Cloud.ClaudeApiException ex)
         {
-            Log($"Claude API error ({ex.StatusCode}): {ex.Message}");
-            _statusLabel.Text = ex.StatusCode == 0
-                ? "Claude API key missing — open Settings"
-                : "Claude API error";
-            _statusLabel.ForeColor = Color.FromArgb(0xEF, 0x44, 0x44);
+            Log($"Claude API xatosi ({ex.StatusCode}): {ex.Message}");
+            SetStatus(ex.StatusCode == 0
+                ? "Claude API kaliti kiritilmagan — Sozlamalar."
+                : "Claude API xatosi.", Color.FromArgb(0xEF, 0x44, 0x44));
         }
         catch (Exception ex)
         {
-            Log($"ERROR: {ex.Message}");
-            _statusLabel.Text = "Error";
-            _statusLabel.ForeColor = Color.FromArgb(0xEF, 0x44, 0x44);
+            Log($"XATO: {ex.Message}");
+            SetStatus("Xato yuz berdi.", Color.FromArgb(0xEF, 0x44, 0x44));
+        }
+        finally
+        {
+            SetBusy(false);
         }
     }
+
+    // -- 3) Package book -----------------------------------------------------
 
     private async Task PackageBookAsync()
     {
-        var doc = _state.ActiveDocument;
-        if (doc is null)
-        {
-            _statusLabel.Text = "No document selected. Open one with Ctrl+O.";
-            _statusLabel.ForeColor = Color.Orange;
-            return;
-        }
+        var doc = RequireDoc();
+        if (doc is null) return;
 
         _logBox.Clear();
-        _statusLabel.Text = "Packaging book…";
-        _statusLabel.ForeColor = Color.FromArgb(0x8B, 0x5C, 0xF6);
-        Log($"Document: {doc.Filename} ({doc.MimeType})");
-
+        SetStatus("Brayl kitob to'plami yaratilmoqda…", Color.FromArgb(0x8B, 0x5C, 0xF6));
+        Log($"Fayl: {doc.Filename}");
+        SetBusy(true);
         try
         {
+            Log("1/3  Maket aniqlanmoqda…");
             var layout = await _api.ExtractLayoutAsync(doc.Id);
             if (layout is null)
             {
-                Log("ERROR: Document not found.");
-                _statusLabel.Text = "Document not found";
-                _statusLabel.ForeColor = Color.FromArgb(0xEF, 0x44, 0x44);
+                Log("XATO: hujjat topilmadi.");
+                SetStatus("Hujjat topilmadi.", Color.FromArgb(0xEF, 0x44, 0x44));
                 return;
             }
+            Log($"     Bloklar: {layout.Blocks.Count}, rasmlar: {layout.Images.Count}");
 
-            Log($"Layout: {layout.Blocks.Count} blocks, {layout.Images.Count} images.");
-            Log("Writing chapter/section folder tree…");
+            Log("2/3  Tahrir tekshiruvi (Claude)…");
+            var (fixedLayout, report) = await _api.ProofreadAsync(layout);
+            Log($"     Topilgan xatoliklar: {report.Issues.Count}  |  Avto-qabul: {report.AutoApplied}");
 
-            var bookTitle = layout.Title ?? Path.GetFileNameWithoutExtension(doc.Filename);
-            var result = await _api.PackageBookAsync(layout, bookTitle, describeImages: true,
-                language: _langCombo.Text, grade: (int)_gradeNum.Value);
+            Log("3/3  Bob/bo'lim papkalari, brayl, rasm tasviri va nuqtali grafika yozilmoqda…");
+            var bookTitle = fixedLayout.Title ?? Path.GetFileNameWithoutExtension(doc.Filename);
+            var result = await _api.PackageBookAsync(fixedLayout, bookTitle, describeImages: true);
 
-            Log($"Root: {result.RootDir}");
-            Log($"Book DOCX: {result.BookDocxPath}");
-            if (result.BookBrlPath is not null) Log($"Book BRL:  {result.BookBrlPath}");
-            Log($"Packaged {result.Images.Count} image(s).");
-            foreach (var img in result.Images.Take(20))
-            {
-                var label = $"ch {img.ChapterNumber}/sec {img.SectionNumber}/fig {img.FigureNumber}";
-                Log($"  [{label}] {Path.GetFileName(img.OriginalPath)}"
-                    + (img.DescriptionDocxPath is not null ? "  +tarif" : "")
-                    + (img.Tactile is not null ? "  +tactile" : ""));
-            }
+            Log($"To'plam yaratildi: {result.RootDir}");
+            Log($"  Kitob DOCX: {Path.GetFileName(result.BookDocxPath)}");
+            if (result.BookBrlPath is not null) Log($"  Kitob BRL:  {Path.GetFileName(result.BookBrlPath)}");
+            Log($"  Rasm to'plamlari: {result.Images.Count} ta");
 
-            _statusLabel.Text = $"Packaged into {result.RootDir}";
-            _statusLabel.ForeColor = Color.FromArgb(0x22, 0xC5, 0x5E);
-
+            SetStatus("Brayl kitob to'plami tayyor.", Color.FromArgb(0x22, 0xC5, 0x5E));
             try { System.Diagnostics.Process.Start("explorer.exe", result.RootDir); }
             catch { /* ignore */ }
         }
         catch (DotMind.Desktop.Engine.Cloud.ClaudeApiException ex)
         {
-            Log($"Claude API error ({ex.StatusCode}): {ex.Message}");
-            _statusLabel.Text = ex.StatusCode == 0
-                ? "Claude API key missing — open Settings"
-                : "Claude API error";
-            _statusLabel.ForeColor = Color.FromArgb(0xEF, 0x44, 0x44);
+            Log($"Claude API xatosi ({ex.StatusCode}): {ex.Message}");
+            SetStatus(ex.StatusCode == 0
+                ? "Claude API kaliti kiritilmagan — Sozlamalar."
+                : "Claude API xatosi.", Color.FromArgb(0xEF, 0x44, 0x44));
         }
         catch (Exception ex)
         {
-            Log($"ERROR: {ex.Message}");
-            _statusLabel.Text = "Error";
-            _statusLabel.ForeColor = Color.FromArgb(0xEF, 0x44, 0x44);
+            Log($"XATO: {ex.Message}");
+            SetStatus("Xato yuz berdi.", Color.FromArgb(0xEF, 0x44, 0x44));
+        }
+        finally
+        {
+            SetBusy(false);
         }
     }
-
-    private static string Truncate(string s, int n) =>
-        string.IsNullOrEmpty(s) ? "" : s.Length <= n ? s : s.Substring(0, n) + "…";
 }
