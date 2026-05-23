@@ -9,6 +9,7 @@ using DotMind.Core;
 using DotMind.Desktop.Engine;
 using DotMind.Desktop.Engine.Cloud;
 using DotMind.Desktop.Engine.Liblouis;
+using DotMind.Desktop.Engine.Logging;
 
 namespace DotMind.Desktop.Services;
 
@@ -37,6 +38,8 @@ public sealed class LocalEngine
     private readonly BookPackager _packager = new();
     private readonly DocxReader _docxReader = new();
     private readonly DocxBuilder _docxBuilder = new();
+    private readonly PrintService _print = new();
+    private readonly FileLogger _logger;
 
     private readonly Dictionary<Guid, DocumentRecord> _documents = new();
     private readonly Dictionary<Guid, BrailleJobRead> _jobs = new();
@@ -63,6 +66,8 @@ public sealed class LocalEngine
         _layout = new ClaudeLayoutService(_claude);
         _proofread = new ClaudeProofreadService(_claude);
         _imageService = new ClaudeImageService(_claude);
+        _logger = new FileLogger(_dataDir);
+        _logger.Info("startup", $"DotMind engine started; data dir = {_dataDir}");
 
         // If the user has previously pointed Settings → Liblouis at a real DLL,
         // hot-load it now. Failure is silent — falls back to the C# engine.
@@ -251,7 +256,7 @@ public sealed class LocalEngine
     /// tactile artefacts (PEF, BRF, PNG). When <paramref name="describeImages"/>
     /// is false (or no API key), images get the original + tactile only.
     /// </summary>
-    public Task<BookPackageResult> PackageBookAsync(
+    public async Task<BookPackageResult> PackageBookAsync(
         LayoutDocument layout,
         string bookTitle,
         bool describeImages = true,
@@ -264,7 +269,22 @@ public sealed class LocalEngine
         Directory.CreateDirectory(rootDir);
 
         var imageService = describeImages && _claude.IsConfigured ? _imageService : null;
-        return _packager.PackageAsync(layout, rootDir, bookTitle, _braille, imageService, language, grade, ct);
+        _logger.Info("package", $"Packaging '{bookTitle}' ({layout.Blocks.Count} blocks, {layout.Images.Count} images, describeImages={imageService is not null})");
+        var result = await _packager.PackageAsync(layout, rootDir, bookTitle, _braille, imageService, language, grade, ct);
+        _logger.Info("package", $"Wrote {result.Images.Count} image bundle(s) under {result.RootDir}");
+        return result;
+    }
+
+    /// <summary>
+    /// Send a BRF (or any text) file to a Windows printer via the system
+    /// print dialog. Returns the chosen printer name; null on cancel.
+    /// </summary>
+    public string? PrintBrfFile(string brfPath, IWin32Window? owner = null)
+    {
+        _logger.Info("print", $"Printing {brfPath}");
+        var name = _print.PrintBrfFile(brfPath, owner);
+        _logger.Info("print", name is null ? "User cancelled" : $"Sent to {name}");
+        return name;
     }
 
     // -- braille -------------------------------------------------------------

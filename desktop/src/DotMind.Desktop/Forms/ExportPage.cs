@@ -73,6 +73,23 @@ public sealed class ExportPage : UserControl
         exportBtn.Click += async (_, _) => await ExportAsync();
         Controls.Add(exportBtn);
 
+        var printBtn = new Button
+        {
+            Text = "Print BRF to embosser…",
+            Dock = DockStyle.Top,
+            Height = 40,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Color.FromArgb(0x44, 0x44, 0x66),
+            ForeColor = Color.White,
+            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+            Cursor = Cursors.Hand,
+            Margin = new Padding(0, 0, 0, 8),
+            AccessibleName = "Send an existing BRF file straight to a Windows printer (typically a braille embosser)",
+        };
+        printBtn.FlatAppearance.BorderSize = 0;
+        printBtn.Click += (_, _) => PrintBrf();
+        Controls.Add(printBtn);
+
         _statusLabel = new Label
         {
             Text = "",
@@ -168,6 +185,27 @@ public sealed class ExportPage : UserControl
         catch
         {
             return null;
+        }
+    }
+
+    private void PrintBrf()
+    {
+        using var dlg = new OpenFileDialog
+        {
+            Title = "Select BRF file to print",
+            Filter = "Braille files|*.brf;*.brl;*.txt|All files|*.*",
+        };
+        if (dlg.ShowDialog(FindForm()) != DialogResult.OK) return;
+
+        try
+        {
+            var printer = _api.PrintBrfFile(dlg.FileName, FindForm());
+            SetStatus(printer is null ? "Print cancelled." : $"Sent to {printer}.",
+                printer is null ? Color.Orange : Color.FromArgb(0x22, 0xC5, 0x5E));
+        }
+        catch (Exception ex)
+        {
+            SetStatus($"Print failed: {ex.Message}", Color.FromArgb(0xEF, 0x44, 0x44));
         }
     }
 
