@@ -33,6 +33,8 @@ public sealed class LocalEngine
     private readonly ClaudeClient _claude;
     private readonly ClaudeLayoutService _layout;
     private readonly ClaudeProofreadService _proofread;
+    private readonly ClaudeImageService _imageService;
+    private readonly BookPackager _packager = new();
     private readonly DocxReader _docxReader = new();
     private readonly DocxBuilder _docxBuilder = new();
 
@@ -60,6 +62,7 @@ public sealed class LocalEngine
         _claude = new ClaudeClient(_secrets);
         _layout = new ClaudeLayoutService(_claude);
         _proofread = new ClaudeProofreadService(_claude);
+        _imageService = new ClaudeImageService(_claude);
 
         // If the user has previously pointed Settings → Liblouis at a real DLL,
         // hot-load it now. Failure is silent — falls back to the C# engine.
@@ -237,6 +240,31 @@ public sealed class LocalEngine
     {
         var effective = autoApply ?? _secrets.Get().AutoProofread;
         return _proofread.ProofreadAsync(layout, effective, ct);
+    }
+
+    // -- packaging (etap 4) --------------------------------------------------
+
+    /// <summary>
+    /// Drop the layout into a chapter / section / figure folder tree under
+    /// the exports directory: the whole-book DOCX + BRL at the root, and for
+    /// every image its original + AI text description (DOCX + BRL) +
+    /// tactile artefacts (PEF, BRF, PNG). When <paramref name="describeImages"/>
+    /// is false (or no API key), images get the original + tactile only.
+    /// </summary>
+    public Task<BookPackageResult> PackageBookAsync(
+        LayoutDocument layout,
+        string bookTitle,
+        bool describeImages = true,
+        string language = "uz-latn",
+        int grade = 1,
+        CancellationToken ct = default)
+    {
+        var safeTitle = SanitiseFileName(bookTitle);
+        var rootDir = Path.Combine(_exportsDir, safeTitle + "_package");
+        Directory.CreateDirectory(rootDir);
+
+        var imageService = describeImages && _claude.IsConfigured ? _imageService : null;
+        return _packager.PackageAsync(layout, rootDir, bookTitle, _braille, imageService, language, grade, ct);
     }
 
     // -- braille -------------------------------------------------------------

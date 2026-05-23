@@ -201,6 +201,36 @@ public sealed record ProofreadReport(
     bool AutoApplied,
     string Model);
 
+// -- Image + tactile output (etap 4) -------------------------------------
+
+public sealed record ImageDescription(
+    string ShortCaption,
+    string LongDescription,
+    IReadOnlyList<string> Objects,
+    IReadOnlyList<string> Colors,
+    string? Mood);
+
+public sealed record TactileOutput(
+    string? PngPath,
+    string? PefPath,
+    string? BrfPath);
+
+public sealed record PackagedImage(
+    string ImageRef,
+    int? ChapterNumber,
+    int? SectionNumber,
+    int? FigureNumber,
+    string OriginalPath,
+    string? DescriptionDocxPath,
+    string? DescriptionBrlPath,
+    TactileOutput? Tactile);
+
+public sealed record BookPackageResult(
+    string RootDir,
+    string BookDocxPath,
+    string? BookBrlPath,
+    IReadOnlyList<PackagedImage> Images);
+
 public static class JsonContext
 {
     public static readonly JsonSerializerOptions Default = new()

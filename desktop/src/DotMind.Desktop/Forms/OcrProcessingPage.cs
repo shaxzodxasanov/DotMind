@@ -142,6 +142,23 @@ public sealed class OcrProcessingPage : UserControl
         proofBtn.Click += async (_, _) => await ProofreadAndConvertAsync();
         btnRow.Controls.Add(proofBtn);
 
+        var packageBtn = new Button
+        {
+            Text = "Package Book",
+            Width = 160,
+            Height = 40,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Color.FromArgb(0x8B, 0x5C, 0xF6),
+            ForeColor = Color.White,
+            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+            Cursor = Cursors.Hand,
+            Margin = new Padding(8, 0, 0, 0),
+            AccessibleName = "Extract layout and emit a chapter/section folder tree with figures and tactile graphics",
+        };
+        packageBtn.FlatAppearance.BorderSize = 0;
+        packageBtn.Click += async (_, _) => await PackageBookAsync();
+        btnRow.Controls.Add(packageBtn);
+
         Controls.Add(btnRow);
 
         _statusLabel = new Label
@@ -386,6 +403,73 @@ public sealed class OcrProcessingPage : UserControl
             _statusLabel.ForeColor = Color.FromArgb(0x22, 0xC5, 0x5E);
 
             try { System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{path}\""); }
+            catch { /* ignore */ }
+        }
+        catch (DotMind.Desktop.Engine.Cloud.ClaudeApiException ex)
+        {
+            Log($"Claude API error ({ex.StatusCode}): {ex.Message}");
+            _statusLabel.Text = ex.StatusCode == 0
+                ? "Claude API key missing — open Settings"
+                : "Claude API error";
+            _statusLabel.ForeColor = Color.FromArgb(0xEF, 0x44, 0x44);
+        }
+        catch (Exception ex)
+        {
+            Log($"ERROR: {ex.Message}");
+            _statusLabel.Text = "Error";
+            _statusLabel.ForeColor = Color.FromArgb(0xEF, 0x44, 0x44);
+        }
+    }
+
+    private async Task PackageBookAsync()
+    {
+        var doc = _state.ActiveDocument;
+        if (doc is null)
+        {
+            _statusLabel.Text = "No document selected. Open one with Ctrl+O.";
+            _statusLabel.ForeColor = Color.Orange;
+            return;
+        }
+
+        _logBox.Clear();
+        _statusLabel.Text = "Packaging book…";
+        _statusLabel.ForeColor = Color.FromArgb(0x8B, 0x5C, 0xF6);
+        Log($"Document: {doc.Filename} ({doc.MimeType})");
+
+        try
+        {
+            var layout = await _api.ExtractLayoutAsync(doc.Id);
+            if (layout is null)
+            {
+                Log("ERROR: Document not found.");
+                _statusLabel.Text = "Document not found";
+                _statusLabel.ForeColor = Color.FromArgb(0xEF, 0x44, 0x44);
+                return;
+            }
+
+            Log($"Layout: {layout.Blocks.Count} blocks, {layout.Images.Count} images.");
+            Log("Writing chapter/section folder tree…");
+
+            var bookTitle = layout.Title ?? Path.GetFileNameWithoutExtension(doc.Filename);
+            var result = await _api.PackageBookAsync(layout, bookTitle, describeImages: true,
+                language: _langCombo.Text, grade: (int)_gradeNum.Value);
+
+            Log($"Root: {result.RootDir}");
+            Log($"Book DOCX: {result.BookDocxPath}");
+            if (result.BookBrlPath is not null) Log($"Book BRL:  {result.BookBrlPath}");
+            Log($"Packaged {result.Images.Count} image(s).");
+            foreach (var img in result.Images.Take(20))
+            {
+                var label = $"ch {img.ChapterNumber}/sec {img.SectionNumber}/fig {img.FigureNumber}";
+                Log($"  [{label}] {Path.GetFileName(img.OriginalPath)}"
+                    + (img.DescriptionDocxPath is not null ? "  +tarif" : "")
+                    + (img.Tactile is not null ? "  +tactile" : ""));
+            }
+
+            _statusLabel.Text = $"Packaged into {result.RootDir}";
+            _statusLabel.ForeColor = Color.FromArgb(0x22, 0xC5, 0x5E);
+
+            try { System.Diagnostics.Process.Start("explorer.exe", result.RootDir); }
             catch { /* ignore */ }
         }
         catch (DotMind.Desktop.Engine.Cloud.ClaudeApiException ex)
