@@ -54,7 +54,11 @@ public sealed class ClaudeClient
     public ClaudeClient(SecretStore secrets, HttpClient? http = null)
     {
         _secrets = secrets;
-        _http = http ?? new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
+        // No per-request timeout: a multi-page PDF through Claude vision can
+        // legitimately take 5-10+ minutes, and the old 5-minute cap was
+        // hitting users on the first real document. Cancellation is driven
+        // by the CancellationToken (the UI's Cancel button) instead.
+        _http = http ?? new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
     }
 
     public bool IsConfigured =>
