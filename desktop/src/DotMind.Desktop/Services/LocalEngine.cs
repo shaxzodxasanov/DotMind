@@ -253,18 +253,29 @@ public sealed class LocalEngine
         if (!_documents.TryGetValue(documentId, out var doc)) return null;
 
         progress?.Report(new ProgressReport(progressStepIndex, 0));
+
+        // Claude vision is one opaque HTTP request that can take 2-15+ minutes
+        // for a multi-page PDF. Without periodic synthetic reports the
+        // progress bar sits at 0% the whole time. Wrap PDF / image paths in
+        // CreepingProgress so the bar visibly advances from 0 → 90% over the
+        // baseline window and the user gets honest "still working" feedback.
         LayoutDocument? layout = doc.Meta.MimeType switch
         {
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                 => await Task.Run(() => _docxReader.Read(doc.StoredPath), ct),
 
-            "application/pdf" => await _layout.ExtractFromPdfAsync(
-                await File.ReadAllBytesAsync(doc.StoredPath, ct),
-                preExtractedImages: null, ct),
+            "application/pdf" => await CreepingProgress.RunAsync(
+                async innerCt => await _layout.ExtractFromPdfAsync(
+                    await File.ReadAllBytesAsync(doc.StoredPath, innerCt),
+                    preExtractedImages: null, innerCt),
+                progress, progressStepIndex, baselineSeconds: 180, ct),
 
             "image/png" or "image/jpeg" or "image/gif" or "image/bmp" or "image/webp"
-                or "image/tiff" => await _layout.ExtractFromImageAsync(
-                    await File.ReadAllBytesAsync(doc.StoredPath, ct), doc.Meta.MimeType, ct),
+                or "image/tiff" => await CreepingProgress.RunAsync(
+                    async innerCt => await _layout.ExtractFromImageAsync(
+                        await File.ReadAllBytesAsync(doc.StoredPath, innerCt),
+                        doc.Meta.MimeType, innerCt),
+                    progress, progressStepIndex, baselineSeconds: 45, ct),
 
             _ => throw new InvalidOperationException(
                 $"Layout extraction is not supported for '{doc.Meta.MimeType}'. Upload a PDF, DOCX, or image."),
@@ -319,7 +330,9 @@ public sealed class LocalEngine
     {
         var effective = autoApply ?? _secrets.Get().AutoProofread;
         progress?.Report(new ProgressReport(progressStepIndex, 0));
-        var result = await _proofread.ProofreadAsync(layout, effective, ct);
+        var result = await CreepingProgress.RunAsync(
+            innerCt => _proofread.ProofreadAsync(layout, effective, innerCt),
+            progress, progressStepIndex, baselineSeconds: 90, ct);
         progress?.Report(new ProgressReport(progressStepIndex, 1));
         return result;
     }

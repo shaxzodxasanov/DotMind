@@ -63,24 +63,27 @@ public static class Plans
         })
         : new ProgressPlan("progress.title.convert", new[]
         {
-            new ProgressStep("progress.step.convert.1.pdf", 25.0),
+            // Claude vision on a multi-page PDF takes 2-15+ minutes in practice;
+            // 180s is a closer baseline than the earlier 25s. ProgressTracker
+            // re-calibrates from observed elapsed time anyway.
+            new ProgressStep("progress.step.convert.1.pdf", 180.0),
             new ProgressStep("progress.step.convert.2",      3.0),
         });
 
     private static ProgressPlan Package(bool docx, int imageCount)
     {
-        // Image loop weight scales with how many images Claude has to describe.
-        // We cap it so a typo-uploaded document with thousands of "images"
-        // does not blow the ETA up to hours.
-        var perImageSeconds = 8.0;
+        // Per-image Claude vision call is ~10-15s typical, sometimes more.
+        // Cap the loop at 50 images so a misread "thousand images" page
+        // doesn't push the ETA to hours.
+        var perImageSeconds = 12.0;
         var imageWeight = Math.Max(2.0, Math.Min(imageCount, 50) * perImageSeconds);
 
         var steps = new List<ProgressStep>
         {
             docx
                 ? new ProgressStep("progress.step.package.1.docx", 2.0)
-                : new ProgressStep("progress.step.package.1.pdf", 25.0),
-            new ProgressStep("progress.step.package.2", 12.0),
+                : new ProgressStep("progress.step.package.1.pdf", 180.0),
+            new ProgressStep("progress.step.package.2", 90.0),  // proofread (Claude)
             new ProgressStep("progress.step.package.3", 3.0),
             new ProgressStep("progress.step.package.4", 4.0),
             new ProgressStep("progress.step.package.5", 4.0),
