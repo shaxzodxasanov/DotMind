@@ -21,7 +21,8 @@ public sealed class EndToEndTests
     [Fact]
     public async Task Full_Offline_Flow_From_Upload_To_Settings()
     {
-        var engine = new LocalEngine();
+        using var sandbox = new IsolatedEngine();
+        var engine = sandbox.Engine;
 
         // 1) Upload a small text file
         var src = Path.Combine(Path.GetTempPath(), $"dotmind-e2e-{Guid.NewGuid():N}.txt");
@@ -46,26 +47,16 @@ public sealed class EndToEndTests
             Assert.Equal("uz-cyrl", settings2!.DefaultLanguage);
             Assert.True(settings2.OfflineMode);
 
-            // 4) DPAPI secret vault round-trip
-            var prevSecrets = engine.GetSecrets();
+            // 4) DPAPI secret vault round-trip (uses isolated sandbox, so no
+            // chance of touching the user's real vault)
             engine.UpdateSecrets(new AppSecrets
             {
                 ClaudeApiKey = "sk-ant-test-only",
                 InterfaceLanguage = "ru",
-                ClaudeModelFast = prevSecrets.ClaudeModelFast,
-                ClaudeModelSmart = prevSecrets.ClaudeModelSmart,
             });
             var roundTripped = engine.GetSecrets();
             Assert.Equal("sk-ant-test-only", roundTripped.ClaudeApiKey);
             Assert.Equal("ru", roundTripped.InterfaceLanguage);
-
-            // Restore prior secrets so the test doesn't pollute the local vault.
-            engine.UpdateSecrets(new AppSecrets
-            {
-                ClaudeModelFast = prevSecrets.ClaudeModelFast,
-                ClaudeModelSmart = prevSecrets.ClaudeModelSmart,
-                InterfaceLanguage = prevSecrets.InterfaceLanguage,
-            });
         }
         finally
         {

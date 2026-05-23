@@ -11,7 +11,8 @@ public sealed class LocalEngineTests
     [Fact]
     public async Task GetHealthAsync_Reports_Local_Engine()
     {
-        var engine = new LocalEngine();
+        using var sandbox = new IsolatedEngine();
+        var engine = sandbox.Engine;
         var health = await engine.GetHealthAsync();
         Assert.NotNull(health);
         Assert.Equal("ok", health!.Status);
@@ -22,7 +23,8 @@ public sealed class LocalEngineTests
     [Fact]
     public async Task UploadDocument_Then_ExtractText_Returns_Source_Content()
     {
-        var engine = new LocalEngine();
+        using var sandbox = new IsolatedEngine();
+        var engine = sandbox.Engine;
         var tmp = Path.Combine(Path.GetTempPath(), $"dotmind-{Guid.NewGuid():N}.txt");
         await File.WriteAllTextAsync(tmp, "Salom Dunyo");
         try

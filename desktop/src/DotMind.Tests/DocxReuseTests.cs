@@ -86,7 +86,8 @@ public sealed class DocxReuseTests
         {
             new DocxBuilder().Write(path, layout);
 
-            var engine = new LocalEngine();
+            using var sandbox = new IsolatedEngine();
+            var engine = sandbox.Engine;
             var roundTripped = await engine.ReadDocxAsLayoutAsync(path);
 
             Assert.Equal("docx-reader", roundTripped.ExtractedBy);

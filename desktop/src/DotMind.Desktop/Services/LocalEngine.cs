@@ -55,15 +55,19 @@ public sealed class LocalEngine
     private readonly Dictionary<Guid, DocumentRecord> _documents = new();
     private UserSettingsRead _settings;
 
-    public LocalEngine()
+    public LocalEngine() : this(DefaultDataDir()) { }
+
+    /// <summary>
+    /// Build a LocalEngine rooted at an explicit data directory. The default
+    /// constructor uses %LOCALAPPDATA%/DotMind; tests should pass a temp path
+    /// so they don't overwrite the user's real secrets and document state.
+    /// </summary>
+    public LocalEngine(string dataDir)
     {
-        var baseDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "DotMind");
-        _dataDir = baseDir;
-        _uploadsDir = Path.Combine(baseDir, "uploads");
-        _exportsDir = Path.Combine(baseDir, "exports");
-        _statePath = Path.Combine(baseDir, "state.json");
+        _dataDir = dataDir;
+        _uploadsDir = Path.Combine(dataDir, "uploads");
+        _exportsDir = Path.Combine(dataDir, "exports");
+        _statePath = Path.Combine(dataDir, "state.json");
         Directory.CreateDirectory(_uploadsDir);
         Directory.CreateDirectory(_exportsDir);
 
@@ -98,6 +102,10 @@ public sealed class LocalEngine
     }
 
     public string DataDir => _dataDir;
+
+    private static string DefaultDataDir() => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "DotMind");
 
     // -- health --------------------------------------------------------------
 

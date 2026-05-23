@@ -26,7 +26,8 @@ public sealed class UploadPerformanceTests
         await File.WriteAllBytesAsync(tmp, new byte[6 * 1024 * 1024]);
         try
         {
-            var engine = new LocalEngine();
+            using var sandbox = new IsolatedEngine();
+            var engine = sandbox.Engine;
             var sw = Stopwatch.StartNew();
             var resp = await engine.UploadDocumentAsync(tmp);
             sw.Stop();
@@ -48,7 +49,8 @@ public sealed class UploadPerformanceTests
         await File.WriteAllTextAsync(tmp, "salom dunyo");
         try
         {
-            var engine = new LocalEngine();
+            using var sandbox = new IsolatedEngine();
+            var engine = sandbox.Engine;
             var resp = await engine.UploadDocumentAsync(tmp);
             Assert.NotNull(resp);
             var docs = await engine.ListDocumentsAsync();
