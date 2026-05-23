@@ -14,6 +14,7 @@ public sealed class SettingsPage : UserControl
     private readonly Label _statusLabel;
     private readonly TextBox _claudeKeyBox;
     private readonly TextBox _liblouisDirBox;
+    private readonly CheckBox _autoProofreadCheck;
 
     public SettingsPage(LocalEngine api, AppStateService state)
     {
@@ -149,7 +150,14 @@ public sealed class SettingsPage : UserControl
         };
         _offlineCheck = new CheckBox { Text = "Offline Mode", Width = 130, Height = 28 };
         _cloudSyncCheck = new CheckBox { Text = "Cloud Sync", Width = 130, Height = 28 };
-        togglePanel.Controls.AddRange([_offlineCheck, _cloudSyncCheck]);
+        _autoProofreadCheck = new CheckBox
+        {
+            Text = "Auto-apply proofread",
+            Width = 180,
+            Height = 28,
+            AccessibleName = "When enabled, Claude proofread suggestions are applied automatically",
+        };
+        togglePanel.Controls.AddRange([_offlineCheck, _cloudSyncCheck, _autoProofreadCheck]);
         Controls.Add(togglePanel);
 
         // Buttons
@@ -244,6 +252,7 @@ public sealed class SettingsPage : UserControl
             var secrets = _api.GetSecrets();
             _claudeKeyBox.Text = secrets.ClaudeApiKey ?? "";
             _liblouisDirBox.Text = secrets.LiblouisDir ?? "";
+            _autoProofreadCheck.Checked = secrets.AutoProofread;
 
             _statusLabel.Text = $"DotMind {health.Version} ({health.Env})";
             _statusLabel.ForeColor = Color.FromArgb(0x22, 0xC5, 0x5E);
@@ -266,6 +275,7 @@ public sealed class SettingsPage : UserControl
                 LiblouisDir = string.IsNullOrWhiteSpace(_liblouisDirBox.Text) ? null : _liblouisDirBox.Text.Trim(),
                 ClaudeModelFast = current.ClaudeModelFast,
                 ClaudeModelSmart = current.ClaudeModelSmart,
+                AutoProofread = _autoProofreadCheck.Checked,
             });
 
             _statusLabel.Text = "Settings saved!";

@@ -35,6 +35,13 @@ public sealed class AppSecrets
     /// </summary>
     [JsonPropertyName("claude_model_smart")]
     public string ClaudeModelSmart { get; set; } = "claude-opus-4-7";
+
+    /// <summary>
+    /// When true, proofread suggestions are applied without asking. When false,
+    /// the report is returned and the UI shows a diff for accept/reject.
+    /// </summary>
+    [JsonPropertyName("auto_proofread")]
+    public bool AutoProofread { get; set; } = false;
 }
 
 public sealed class SecretStore

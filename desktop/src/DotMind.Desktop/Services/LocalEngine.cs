@@ -32,6 +32,7 @@ public sealed class LocalEngine
     private readonly SecretStore _secrets;
     private readonly ClaudeClient _claude;
     private readonly ClaudeLayoutService _layout;
+    private readonly ClaudeProofreadService _proofread;
     private readonly DocxReader _docxReader = new();
     private readonly DocxBuilder _docxBuilder = new();
 
@@ -58,6 +59,7 @@ public sealed class LocalEngine
         _secrets = new SecretStore(_dataDir);
         _claude = new ClaudeClient(_secrets);
         _layout = new ClaudeLayoutService(_claude);
+        _proofread = new ClaudeProofreadService(_claude);
 
         // If the user has previously pointed Settings → Liblouis at a real DLL,
         // hot-load it now. Failure is silent — falls back to the C# engine.
@@ -223,6 +225,20 @@ public sealed class LocalEngine
         return name;
     }
 
+    // -- proofread (etap 3) --------------------------------------------------
+
+    /// <summary>
+    /// Run a Claude-backed proofread pass over the layout. When <paramref name="autoApply"/>
+    /// is true the suggestions are folded into the returned LayoutDocument; the
+    /// caller still gets the full report so it can show what changed.
+    /// </summary>
+    public Task<(LayoutDocument Layout, ProofreadReport Report)> ProofreadAsync(
+        LayoutDocument layout, bool? autoApply = null, CancellationToken ct = default)
+    {
+        var effective = autoApply ?? _secrets.Get().AutoProofread;
+        return _proofread.ProofreadAsync(layout, effective, ct);
+    }
+
     // -- braille -------------------------------------------------------------
 
     public Task<BrailleTranslateResponse?> TranslateAsync(
@@ -381,9 +397,9 @@ public sealed class LocalEngine
 
         var text = doc.Meta.SourceText ?? "";
         var detected = _tables.Detect(text);
-        var rendered = detected.Select(t =>
+        var rendered = detected.Select((t, idx) =>
         {
-            var linearized = t.Linearise();
+            var linearized = TableSemantics.Linearise(t.Headers, t.Rows, tableNumber: idx + 1);
             var braille = _braille.Translate(linearized).Unicode;
             return new DetectedTable(
                 Headers: t.Headers.ToArray(),
@@ -393,6 +409,34 @@ public sealed class LocalEngine
         }).ToArray();
 
         return Task.FromResult<TableResponse?>(new TableResponse(rendered));
+    }
+
+    /// <summary>
+    /// Walk a LayoutDocument and turn every Table block into a semantic
+    /// paragraph + braille pair. This is the path used after the Claude
+    /// vision pass, where tables come with a real row/column structure.
+    /// </summary>
+    public TableResponse LineariseLayoutTables(LayoutDocument layout, string language = "uz-latn", int grade = 1)
+    {
+        var tables = new List<DetectedTable>();
+        int n = 0;
+        foreach (var block in layout.Blocks)
+        {
+            if (block.Type != BlockType.Table || block.TableRows is null) continue;
+            n++;
+            var linearised = TableSemantics.Linearise(block, tableNumber: n);
+            if (string.IsNullOrWhiteSpace(linearised)) continue;
+
+            var braille = _braille.Translate(linearised, language, grade).Unicode;
+            var rows = block.TableRows
+                .Select(r => r.Select(c => string.Concat(c.Select(s => s.Text))).ToArray())
+                .ToArray();
+            var headers = rows.Length > 0 ? rows[0] : Array.Empty<string>();
+            var body = rows.Length > 1 ? rows.Skip(1).ToArray() : Array.Empty<string[]>();
+
+            tables.Add(new DetectedTable(headers, body, linearised, braille));
+        }
+        return new TableResponse(tables.ToArray());
     }
 
     // -- settings ------------------------------------------------------------

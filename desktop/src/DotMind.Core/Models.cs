@@ -176,6 +176,31 @@ public sealed record LayoutDocument(
     int PageCount,
     string ExtractedBy);   // "claude-vision" | "docx-reader" | "ocr-fallback"
 
+// -- Proofreading (etap 3) ----------------------------------------------
+
+public enum IssueKind
+{
+    Spelling,
+    Grammar,
+    Math,        // formula notation, wrong operator, missing argument
+    ScientificTerm,
+    Layout,      // missing heading, lost paragraph break, etc.
+    Other,
+}
+
+public sealed record ProofreadIssue(
+    IssueKind Kind,
+    string Original,
+    string Suggestion,
+    string Explanation,
+    int BlockIndex,
+    int Page);
+
+public sealed record ProofreadReport(
+    IReadOnlyList<ProofreadIssue> Issues,
+    bool AutoApplied,
+    string Model);
+
 public static class JsonContext
 {
     public static readonly JsonSerializerOptions Default = new()

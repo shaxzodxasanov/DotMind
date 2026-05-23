@@ -125,6 +125,23 @@ public sealed class OcrProcessingPage : UserControl
         convertBtn.Click += async (_, _) => await ConvertToDocxAsync();
         btnRow.Controls.Add(convertBtn);
 
+        var proofBtn = new Button
+        {
+            Text = "Proofread + DOCX",
+            Width = 180,
+            Height = 40,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Color.FromArgb(0xF5, 0x9E, 0x0B),
+            ForeColor = Color.White,
+            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+            Cursor = Cursors.Hand,
+            Margin = new Padding(8, 0, 0, 0),
+            AccessibleName = "Extract layout, run a Claude proofread pass, then save DOCX",
+        };
+        proofBtn.FlatAppearance.BorderSize = 0;
+        proofBtn.Click += async (_, _) => await ProofreadAndConvertAsync();
+        btnRow.Controls.Add(proofBtn);
+
         Controls.Add(btnRow);
 
         _statusLabel = new Label
@@ -319,4 +336,74 @@ public sealed class OcrProcessingPage : UserControl
             _statusLabel.ForeColor = Color.FromArgb(0xEF, 0x44, 0x44);
         }
     }
+
+    private async Task ProofreadAndConvertAsync()
+    {
+        var doc = _state.ActiveDocument;
+        if (doc is null)
+        {
+            _statusLabel.Text = "No document selected. Open one with Ctrl+O.";
+            _statusLabel.ForeColor = Color.Orange;
+            return;
+        }
+
+        _logBox.Clear();
+        _statusLabel.Text = "Layout → proofread → DOCX…";
+        _statusLabel.ForeColor = Color.FromArgb(0xF5, 0x9E, 0x0B);
+        Log($"Document: {doc.Filename} ({doc.MimeType})");
+
+        try
+        {
+            var layout = await _api.ExtractLayoutAsync(doc.Id);
+            if (layout is null)
+            {
+                Log("ERROR: Document not found.");
+                _statusLabel.Text = "Document not found";
+                _statusLabel.ForeColor = Color.FromArgb(0xEF, 0x44, 0x44);
+                return;
+            }
+
+            Log($"Extracted: {layout.Blocks.Count} blocks, {layout.Images.Count} images.");
+            Log("Running proofread pass…");
+
+            var (fixedLayout, report) = await _api.ProofreadAsync(layout);
+            Log($"Proofread model: {report.Model} | Issues: {report.Issues.Count} | Auto-applied: {report.AutoApplied}");
+
+            foreach (var issue in report.Issues.Take(50))
+            {
+                Log($"  [{issue.BlockIndex}] {issue.Kind}: \"{Truncate(issue.Original, 60)}\" → \"{Truncate(issue.Suggestion, 60)}\"  ({issue.Explanation})");
+            }
+            if (report.Issues.Count > 50)
+                Log($"  …and {report.Issues.Count - 50} more (full list in the log file).");
+
+            var baseName = Path.GetFileNameWithoutExtension(doc.Filename) + "_proofread";
+            var path = _api.ExportLayoutDocx(fixedLayout, baseName);
+            Log($"Saved DOCX: {path}");
+
+            _statusLabel.Text = report.AutoApplied
+                ? $"Auto-applied {report.Issues.Count} change(s). DOCX saved."
+                : $"Found {report.Issues.Count} issue(s). DOCX saved (suggestions not applied — enable Auto-apply in Settings).";
+            _statusLabel.ForeColor = Color.FromArgb(0x22, 0xC5, 0x5E);
+
+            try { System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{path}\""); }
+            catch { /* ignore */ }
+        }
+        catch (DotMind.Desktop.Engine.Cloud.ClaudeApiException ex)
+        {
+            Log($"Claude API error ({ex.StatusCode}): {ex.Message}");
+            _statusLabel.Text = ex.StatusCode == 0
+                ? "Claude API key missing — open Settings"
+                : "Claude API error";
+            _statusLabel.ForeColor = Color.FromArgb(0xEF, 0x44, 0x44);
+        }
+        catch (Exception ex)
+        {
+            Log($"ERROR: {ex.Message}");
+            _statusLabel.Text = "Error";
+            _statusLabel.ForeColor = Color.FromArgb(0xEF, 0x44, 0x44);
+        }
+    }
+
+    private static string Truncate(string s, int n) =>
+        string.IsNullOrEmpty(s) ? "" : s.Length <= n ? s : s.Substring(0, n) + "…";
 }
