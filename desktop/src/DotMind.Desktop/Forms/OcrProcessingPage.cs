@@ -108,6 +108,23 @@ public sealed class OcrProcessingPage : UserControl
         extractBtn.Click += (_, _) => ExtractOnly();
         btnRow.Controls.Add(extractBtn);
 
+        var convertBtn = new Button
+        {
+            Text = "Convert to DOCX (Claude)",
+            Width = 220,
+            Height = 40,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Color.FromArgb(0x22, 0xC5, 0x5E),
+            ForeColor = Color.White,
+            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+            Cursor = Cursors.Hand,
+            Margin = new Padding(8, 0, 0, 0),
+            AccessibleName = "Send the document to Claude vision and save a formatted DOCX",
+        };
+        convertBtn.FlatAppearance.BorderSize = 0;
+        convertBtn.Click += async (_, _) => await ConvertToDocxAsync();
+        btnRow.Controls.Add(convertBtn);
+
         Controls.Add(btnRow);
 
         _statusLabel = new Label
@@ -239,6 +256,61 @@ public sealed class OcrProcessingPage : UserControl
             LogBlock("Extracted text", result.Text);
             _statusLabel.Text = $"Extracted {result.Text.Length} chars from {result.Pages} page(s).";
             _statusLabel.ForeColor = Color.FromArgb(0x22, 0xC5, 0x5E);
+        }
+        catch (Exception ex)
+        {
+            Log($"ERROR: {ex.Message}");
+            _statusLabel.Text = "Error";
+            _statusLabel.ForeColor = Color.FromArgb(0xEF, 0x44, 0x44);
+        }
+    }
+
+    private async Task ConvertToDocxAsync()
+    {
+        var doc = _state.ActiveDocument;
+        if (doc is null)
+        {
+            _statusLabel.Text = "No document selected. Open one with Ctrl+O.";
+            _statusLabel.ForeColor = Color.Orange;
+            return;
+        }
+
+        _logBox.Clear();
+        _statusLabel.Text = "Extracting layout via Claude…";
+        _statusLabel.ForeColor = Color.FromArgb(0x6E, 0x48, 0xF0);
+        Log($"Document: {doc.Filename} ({doc.MimeType})");
+
+        try
+        {
+            var layout = await _api.ExtractLayoutAsync(doc.Id);
+            if (layout is null)
+            {
+                Log("ERROR: Document not found.");
+                _statusLabel.Text = "Document not found";
+                _statusLabel.ForeColor = Color.FromArgb(0xEF, 0x44, 0x44);
+                return;
+            }
+
+            Log($"Extracted by: {layout.ExtractedBy} | Blocks: {layout.Blocks.Count} | Images: {layout.Images.Count}");
+            if (layout.Title is not null) Log($"Title: {layout.Title}");
+
+            var baseName = Path.GetFileNameWithoutExtension(doc.Filename);
+            var path = _api.ExportLayoutDocx(layout, baseName);
+            Log($"Saved DOCX: {path}");
+            _statusLabel.Text = "DOCX exported";
+            _statusLabel.ForeColor = Color.FromArgb(0x22, 0xC5, 0x5E);
+
+            // Reveal the file so the user can open it immediately.
+            try { System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{path}\""); }
+            catch { /* ignore */ }
+        }
+        catch (DotMind.Desktop.Engine.Cloud.ClaudeApiException ex)
+        {
+            Log($"Claude API error ({ex.StatusCode}): {ex.Message}");
+            _statusLabel.Text = ex.StatusCode == 0
+                ? "Claude API key missing — open Settings"
+                : "Claude API error";
+            _statusLabel.ForeColor = Color.FromArgb(0xEF, 0x44, 0x44);
         }
         catch (Exception ex)
         {

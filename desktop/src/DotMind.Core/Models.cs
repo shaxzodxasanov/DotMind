@@ -114,6 +114,68 @@ public sealed record UserSettingsUpdate(
     bool? OfflineMode = null,
     bool? CloudSync = null);
 
+// -- Layout extraction (etap 2) ------------------------------------------
+//
+// LayoutDocument is the canonical intermediate form between input (PDF/DOCX
+// scanned via Claude) and output (the rebuilt DOCX, the proofreading view,
+// the per-image extraction). Each block carries enough metadata for the
+// docx-writer to pick the right style and for the image extractor to file
+// figures under the correct chapter/section folder.
+
+public enum BlockType
+{
+    Paragraph,
+    Heading1,
+    Heading2,
+    Heading3,
+    BulletItem,
+    NumberedItem,
+    Table,
+    Image,
+    Formula,
+    Caption,
+    PageBreak,
+}
+
+public sealed record TextSpan(
+    string Text,
+    bool Bold = false,
+    bool Italic = false,
+    bool Underline = false);
+
+public sealed record LayoutBlock(
+    BlockType Type,
+    IReadOnlyList<TextSpan> Spans,
+    // For Table: each row is a list of cells, each cell is a list of spans.
+    IReadOnlyList<IReadOnlyList<IReadOnlyList<TextSpan>>>? TableRows = null,
+    // For Image: a reference into LayoutDocument.Images, populated by the extractor.
+    string? ImageRef = null,
+    // For Formula: LaTeX source (Claude returns it as LaTeX so we can render).
+    string? Latex = null,
+    // Page (1-based) the block came from, used for the proofreading diff view.
+    int Page = 0,
+    // Filled in by the extractor when the block sits under a numbered structure.
+    int? ChapterNumber = null,
+    int? SectionNumber = null,
+    int? FigureNumber = null);
+
+public sealed record ExtractedImage(
+    string Ref,
+    byte[] Bytes,
+    string MediaType,
+    int Page,
+    int? ChapterNumber,
+    int? SectionNumber,
+    int? FigureNumber,
+    string? CaptionText);
+
+public sealed record LayoutDocument(
+    string? Title,
+    IReadOnlyList<LayoutBlock> Blocks,
+    IReadOnlyList<ExtractedImage> Images,
+    int PageCount,
+    string ExtractedBy);   // "claude-vision" | "docx-reader" | "ocr-fallback"
+
 public static class JsonContext
 {
     public static readonly JsonSerializerOptions Default = new()

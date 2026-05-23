@@ -30,6 +30,10 @@ public sealed class LocalEngine
     private readonly ExportService _export;
     private readonly TtsService _tts;
     private readonly SecretStore _secrets;
+    private readonly ClaudeClient _claude;
+    private readonly ClaudeLayoutService _layout;
+    private readonly DocxReader _docxReader = new();
+    private readonly DocxBuilder _docxBuilder = new();
 
     private readonly Dictionary<Guid, DocumentRecord> _documents = new();
     private readonly Dictionary<Guid, BrailleJobRead> _jobs = new();
@@ -52,6 +56,8 @@ public sealed class LocalEngine
         _export = new ExportService(_exportsDir);
         _tts = new TtsService(_audioDir);
         _secrets = new SecretStore(_dataDir);
+        _claude = new ClaudeClient(_secrets);
+        _layout = new ClaudeLayoutService(_claude);
 
         // If the user has previously pointed Settings → Liblouis at a real DLL,
         // hot-load it now. Failure is silent — falls back to the C# engine.
@@ -131,9 +137,24 @@ public sealed class LocalEngine
 
         // Pre-extract text so later operations can act on a known string without
         // re-running OCR. Failures here are non-fatal — extraction happens again
-        // during the pipeline if needed.
+        // during the pipeline if needed. DOCX goes through DocxReader; everything
+        // else hits the OCR pipeline (which knows how to handle PDFs and images).
         string? sourceText = null;
-        try { sourceText = _ocr.Extract(storedPath, mime).Text; } catch { /* ignored */ }
+        try
+        {
+            if (mime == "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+            {
+                var layout = _docxReader.Read(storedPath);
+                sourceText = string.Join("\n", layout.Blocks
+                    .Where(b => b.Spans.Count > 0)
+                    .Select(b => string.Concat(b.Spans.Select(s => s.Text))));
+            }
+            else
+            {
+                sourceText = _ocr.Extract(storedPath, mime).Text;
+            }
+        }
+        catch { /* ignored */ }
 
         var meta = new DocumentRead(
             Id: id,
@@ -147,6 +168,59 @@ public sealed class LocalEngine
         _documents[id] = new DocumentRecord(meta, storedPath);
         SaveState();
         return new DocumentUploadResponse(id, fileName, mime, info.Length);
+    }
+
+    // -- layout (PDF/DOCX → structured) --------------------------------------
+
+    /// <summary>
+    /// Convert the previously-uploaded document into a structured layout.
+    /// DOCX inputs are parsed directly (no Claude call). PDFs and images are
+    /// sent through Claude vision. Throws ClaudeApiException when the user
+    /// has not configured an API key and the input is not a DOCX.
+    /// </summary>
+    public async Task<LayoutDocument?> ExtractLayoutAsync(
+        Guid documentId, CancellationToken ct = default)
+    {
+        if (!_documents.TryGetValue(documentId, out var doc)) return null;
+
+        return doc.Meta.MimeType switch
+        {
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                => _docxReader.Read(doc.StoredPath),
+
+            "application/pdf" => await _layout.ExtractFromPdfAsync(
+                await File.ReadAllBytesAsync(doc.StoredPath, ct),
+                preExtractedImages: null,
+                ct),
+
+            "image/png" or "image/jpeg" or "image/gif" or "image/bmp" or "image/webp"
+                or "image/tiff" => await _layout.ExtractFromImageAsync(
+                    await File.ReadAllBytesAsync(doc.StoredPath, ct), doc.Meta.MimeType, ct),
+
+            _ => throw new InvalidOperationException(
+                $"Layout extraction is not supported for '{doc.Meta.MimeType}'. Upload a PDF, DOCX, or image."),
+        };
+    }
+
+    /// <summary>
+    /// Write a LayoutDocument out as a fully-formatted .docx. Returns the path
+    /// of the written file under the exports/ directory.
+    /// </summary>
+    public string ExportLayoutDocx(LayoutDocument layout, string? baseFilename = null)
+    {
+        var name = string.IsNullOrWhiteSpace(baseFilename)
+            ? $"{Guid.NewGuid():N}.docx"
+            : SanitiseFileName(baseFilename) + ".docx";
+        var path = Path.Combine(_exportsDir, name);
+        _docxBuilder.Write(path, layout);
+        return path;
+    }
+
+    private static string SanitiseFileName(string name)
+    {
+        foreach (var c in Path.GetInvalidFileNameChars())
+            name = name.Replace(c, '_');
+        return name;
     }
 
     // -- braille -------------------------------------------------------------
@@ -435,6 +509,7 @@ public sealed class LocalEngine
     private static string GuessMimeType(string path) => Path.GetExtension(path).ToLowerInvariant() switch
     {
         ".pdf"  => "application/pdf",
+        ".docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         ".png"  => "image/png",
         ".jpg"  => "image/jpeg",
         ".jpeg" => "image/jpeg",

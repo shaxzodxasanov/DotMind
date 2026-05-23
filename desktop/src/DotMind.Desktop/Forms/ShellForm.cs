@@ -369,7 +369,7 @@ public sealed class ShellForm : Form
     {
         using var dlg = new OpenFileDialog
         {
-            Filter = "Documents|*.pdf;*.txt;*.md;*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.tiff|All files|*.*",
+            Filter = "Documents|*.pdf;*.docx;*.txt;*.md;*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.tiff|All files|*.*",
             Title = "Open file",
         };
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
