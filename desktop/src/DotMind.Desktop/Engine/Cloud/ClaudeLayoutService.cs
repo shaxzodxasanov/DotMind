@@ -96,7 +96,7 @@ public sealed class ClaudeLayoutService
             ClaudeClient.Text("Analyse this document and return the JSON layout described in the system prompt."),
         };
 
-        var json = await _client.CompleteAsync(blocks, ClaudeTier.Smart, SystemPrompt, maxTokens: 16000, ct);
+        var json = await _client.CompleteAsync(blocks, ClaudeTier.Smart, SystemPrompt, maxTokens: 32000, ct);
         return ParseLayout(json, preExtractedImages ?? Array.Empty<ExtractedImage>(), "claude-vision");
     }
 
@@ -114,7 +114,7 @@ public sealed class ClaudeLayoutService
             ClaudeClient.Text("Analyse this scanned page and return the JSON layout described in the system prompt."),
         };
 
-        var json = await _client.CompleteAsync(blocks, ClaudeTier.Smart, SystemPrompt, maxTokens: 8000, ct);
+        var json = await _client.CompleteAsync(blocks, ClaudeTier.Smart, SystemPrompt, maxTokens: 16000, ct);
         return ParseLayout(json, Array.Empty<ExtractedImage>(), "claude-vision");
     }
 

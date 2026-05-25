@@ -21,7 +21,6 @@ public sealed class DashboardPage : UserControl
     private readonly Label _activeDocLabel;
     private readonly Label _hintLabel;
     private readonly Panel _dropZone;
-    private readonly ListView _recentList;
     private readonly ProgressPanel _uploadProgress;
 
     private Action<Type>? _navigate;
@@ -149,36 +148,7 @@ public sealed class DashboardPage : UserControl
             typeof(ExportPage));
         Controls.Add(cardsPanel);
 
-        // -- Recent files ----------------------------------------------------
-        var recentHeader = new Label
-        {
-            Text = Strings.T("dashboard.recent"),
-            Font = new Font("Segoe UI", 12f, FontStyle.Bold),
-            ForeColor = Color.FromArgb(0x0E, 0x0B, 0x1F),
-            Dock = DockStyle.Top,
-            Height = 32,
-            Padding = new Padding(4, 8, 0, 0),
-        };
-        Controls.Add(recentHeader);
-
-        _recentList = new ListView
-        {
-            Dock = DockStyle.Fill,
-            View = View.Details,
-            FullRowSelect = true,
-            GridLines = false,
-            Font = new Font("Segoe UI", 10f),
-            BorderStyle = BorderStyle.FixedSingle,
-            BackColor = Color.White,
-            MinimumSize = new Size(0, 180),
-        };
-        _recentList.Columns.Add(Strings.T("dashboard.col.filename"), 320);
-        _recentList.Columns.Add(Strings.T("dashboard.col.size"), 100);
-        _recentList.Columns.Add(Strings.T("dashboard.col.uploaded"), 160);
-        _recentList.DoubleClick += (_, _) => OpenSelectedRecent();
-        Controls.Add(_recentList);
-
-        Load += async (_, _) => await RefreshAsync();
+        Load += (_, _) => UpdateActiveDoc();
         _state.StateChanged += UpdateActiveDoc;
     }
 
@@ -303,7 +273,6 @@ public sealed class DashboardPage : UserControl
             _state.SetActiveDocument(new DocumentRead(
                 resp.Id, resp.Filename, resp.MimeType, resp.SizeBytes,
                 null, null, DateTime.UtcNow));
-            await RefreshAsync();
             _uploadProgress.Finish(true, null);
             // Hide the panel after a short delay so the user notices the
             // completion tick, then it gets out of the way of the file list.
@@ -331,41 +300,6 @@ public sealed class DashboardPage : UserControl
         if (!IsDisposed) _uploadProgress.Hide();
     }
 
-    private void OpenSelectedRecent()
-    {
-        if (_recentList.SelectedItems.Count == 0) return;
-        var item = _recentList.SelectedItems[0];
-        if (item.Tag is DocumentRead doc)
-        {
-            _state.SetActiveDocument(doc);
-            UpdateActiveDoc();
-        }
-    }
-
-    private async Task RefreshAsync()
-    {
-        try
-        {
-            var docs = await _api.ListDocumentsAsync();
-            _recentList.Items.Clear();
-            foreach (var d in docs.Take(20))
-            {
-                var item = new ListViewItem(new[]
-                {
-                    d.Filename,
-                    FormatSize(d.SizeBytes),
-                    d.UploadedAt.ToLocalTime().ToString("g"),
-                })
-                {
-                    Tag = d,
-                };
-                _recentList.Items.Add(item);
-            }
-            UpdateActiveDoc();
-        }
-        catch { /* ignore */ }
-    }
-
     private void UpdateActiveDoc()
     {
         if (_state.ActiveDocument is { } doc)
@@ -379,10 +313,4 @@ public sealed class DashboardPage : UserControl
         }
     }
 
-    private static string FormatSize(long bytes)
-    {
-        if (bytes < 1024) return $"{bytes} B";
-        if (bytes < 1024 * 1024) return $"{bytes / 1024.0:F1} KB";
-        return $"{bytes / 1024.0 / 1024.0:F1} MB";
-    }
 }

@@ -305,30 +305,37 @@ public sealed class OcrProcessingPage : UserControl
         }
     }
 
-    // -- 3) Package book -----------------------------------------------------
+    // -- 3) Package book (DOCX only) -----------------------------------------
 
     private async Task PackageBookAsync()
     {
         var doc = RequireDoc();
         if (doc is null) return;
 
+        const string docxMime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        var isDocx = string.Equals(doc.MimeType, docxMime, StringComparison.OrdinalIgnoreCase);
+        var cachedDocx = _state.GetConvertedDocxFor(doc.Id);
+
+        if (!isDocx && cachedDocx is null)
+        {
+            MessageBox.Show(
+                FindForm(),
+                Strings.T("processing.error.package_needs_docx.body"),
+                Strings.T("processing.error.package_needs_docx.title"),
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+            return;
+        }
+
         _logBox.Clear();
         Log($"{Strings.T("processing.log.file")}: {doc.Filename}");
         SetBusy(true);
 
-        // The package plan has 6 steps. We don't yet know the image count
-        // before the layout is extracted, so the plan factory is called twice:
-        // once with imageCount=0 (initial UI), then re-Started once we know
-        // the real count. This is a small hack but keeps the ETA honest.
-        var cachedDocx = _state.GetConvertedDocxFor(doc.Id);
-        var sourceMime = cachedDocx is not null
-            ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-            : doc.MimeType;
-        var plan = Plans.For(ProgressAction.Package, sourceMime);
+        var plan = Plans.For(ProgressAction.Package, docxMime);
         var (cts, reporter) = StartProgress(plan);
         try
         {
-            // Step 0: layout — prefer cached DOCX over re-calling Claude.
+            // Step 0: layout from DOCX — no Claude vision call.
             LayoutDocument? layout;
             if (cachedDocx is not null)
             {
@@ -339,7 +346,7 @@ public sealed class OcrProcessingPage : UserControl
             }
             else
             {
-                Log(Strings.T("processing.log.step.layout"));
+                Log(Strings.T("processing.log.step.layout_from_docx"));
                 layout = await _api.ExtractLayoutAsync(
                     doc.Id, reporter, progressStepIndex: 0, ct: cts.Token);
             }
@@ -351,10 +358,7 @@ public sealed class OcrProcessingPage : UserControl
             }
             Log("     " + string.Format(Strings.T("processing.log.blocks"), layout.Blocks.Count, layout.Images.Count));
 
-            // Now that we know the actual image count, rebase the plan so the
-            // bar weighting reflects reality. Rebase keeps the running plan
-            // visible (no flicker) and just swaps the weights / labels.
-            var refinedPlan = Plans.For(ProgressAction.Package, sourceMime, layout.Images.Count);
+            var refinedPlan = Plans.For(ProgressAction.Package, docxMime, layout.Images.Count);
             _progress.Rebase(refinedPlan, completedStepIndex: 1);
 
             Log(Strings.T("processing.log.step.proofread"));
