@@ -1,15 +1,15 @@
-// Document proofreading via Claude.
+// Document proofreading via the AI provider routed for the Proofread task.
 //
 // We send the document's blocks (paragraphs + headings + tables linearised +
-// formulas) as a numbered list and ask Claude to return a JSON array of
+// formulas) as a numbered list and ask the model to return a JSON array of
 // issues. Each issue includes the original text, the suggested replacement,
 // a short explanation in Uzbek, and the index of the block it came from so
 // the UI can highlight it in place.
 //
 // Tier routing: blocks containing formulas, math operators, or detected
-// scientific notation route to Opus (Smart). Everything else routes to
-// Sonnet (Fast). The decision happens on the client side rather than letting
-// Claude self-route — that way the bill is predictable.
+// scientific notation route to Smart. Everything else routes to Fast. The
+// decision happens on the client side rather than letting the model
+// self-route — that way the bill is predictable.
 //
 // AutoApply mode replaces the original text inline; the report is returned
 // regardless so the user can audit what changed.
@@ -21,7 +21,7 @@ using DotMind.Core;
 
 namespace DotMind.Desktop.Engine.Cloud;
 
-public sealed class ClaudeProofreadService
+public sealed class ProofreadService
 {
     private const string SystemPromptFast = """
         You are a copy-editor for Uzbek-language document content. The input
@@ -63,11 +63,11 @@ public sealed class ClaudeProofreadService
         @"[\\\$\^\_]|\b(integral|derivative|sin|cos|tan|log|sqrt|formula|equation|theorem|tenglama|integralni|hosila)\b",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-    private readonly ClaudeClient _client;
+    private readonly AiClientFactory _factory;
 
-    public ClaudeProofreadService(ClaudeClient client)
+    public ProofreadService(AiClientFactory factory)
     {
-        _client = client;
+        _factory = factory;
     }
 
     /// <summary>
@@ -89,7 +89,7 @@ public sealed class ClaudeProofreadService
             return (layout, new ProofreadReport(Array.Empty<ProofreadIssue>(), autoApply, "none"));
 
         // Split blocks into fast vs smart bins based on math heuristics. Each
-        // bin is a separate Claude call so the bill stays predictable.
+        // bin is a separate AI call so the bill stays predictable.
         var smartBin = new List<(int Index, string Text)>();
         var fastBin = new List<(int Index, string Text)>();
         foreach (var bt in blockTexts)
@@ -100,19 +100,20 @@ public sealed class ClaudeProofreadService
                 fastBin.Add(bt);
         }
 
+        var client = _factory.For(AiTask.Proofread);
         var issues = new List<ProofreadIssue>();
         var modelTag = new StringBuilder();
         if (fastBin.Count > 0)
         {
-            var part = await RunBinAsync(fastBin, ClaudeTier.Fast, SystemPromptFast, layout, ct);
+            var part = await RunBinAsync(client, fastBin, AiTier.Fast, SystemPromptFast, layout, ct);
             issues.AddRange(part);
-            modelTag.Append("fast ");
+            modelTag.Append(client.ModelFor(AiTier.Fast)).Append(' ');
         }
         if (smartBin.Count > 0)
         {
-            var part = await RunBinAsync(smartBin, ClaudeTier.Smart, SystemPromptSmart, layout, ct);
+            var part = await RunBinAsync(client, smartBin, AiTier.Smart, SystemPromptSmart, layout, ct);
             issues.AddRange(part);
-            modelTag.Append("smart");
+            modelTag.Append(client.ModelFor(AiTier.Smart));
         }
 
         var nextLayout = autoApply ? ApplyAll(layout, issues) : layout;
@@ -120,9 +121,10 @@ public sealed class ClaudeProofreadService
         return (nextLayout, report);
     }
 
-    private async Task<List<ProofreadIssue>> RunBinAsync(
+    private static async Task<List<ProofreadIssue>> RunBinAsync(
+        IAiClient client,
         List<(int Index, string Text)> bin,
-        ClaudeTier tier,
+        AiTier tier,
         string systemPrompt,
         LayoutDocument layout,
         CancellationToken ct)
@@ -133,8 +135,8 @@ public sealed class ClaudeProofreadService
             sb.Append('[').Append(idx).Append("] ").Append(text).Append('\n');
         }
 
-        var content = new[] { ClaudeClient.Text(sb.ToString()) };
-        var json = await _client.CompleteAsync(content, tier, systemPrompt, maxTokens: 8000, ct);
+        var content = new[] { AiContent.ForText(sb.ToString()) };
+        var json = await client.CompleteAsync(content, tier, systemPrompt, maxTokens: 8000, ct);
         return ParseIssues(json, layout);
     }
 
@@ -159,13 +161,13 @@ public sealed class ClaudeProofreadService
         }
         catch (JsonException)
         {
-            // Claude returned malformed JSON — surface as a single layout note
-            // rather than failing the whole proofread.
+            // The model returned malformed JSON — surface as a single layout
+            // note rather than failing the whole proofread.
             list.Add(new ProofreadIssue(
                 IssueKind.Other,
                 Original: "",
                 Suggestion: "",
-                Explanation: "Claude'dan kelgan javob JSON sifatida o'qilmadi.",
+                Explanation: "AI'dan kelgan javob JSON sifatida o'qilmadi.",
                 BlockIndex: -1,
                 Page: 0));
         }
@@ -202,6 +204,7 @@ public sealed class ClaudeProofreadService
         if (b.Type == BlockType.Table) return ""; // tables are handled by their own pipeline
         if (b.Type == BlockType.Image) return "";
         if (b.Type == BlockType.PageBreak) return "";
+        if (b.Type == BlockType.Code) return ""; // code is verbatim — proofreading would mangle it
         if (b.Type == BlockType.Formula) return string.IsNullOrEmpty(b.Latex) ? "" : "$" + b.Latex + "$";
         return string.Concat(b.Spans.Select(s => s.Text)).Trim();
     }

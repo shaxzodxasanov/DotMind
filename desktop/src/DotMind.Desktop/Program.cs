@@ -1,5 +1,6 @@
 using DotMind.Desktop.Services;
 using DotMind.Desktop.Forms;
+using DotMind.Desktop.Localization;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace DotMind.Desktop;
@@ -12,6 +13,27 @@ internal static class Program
     static void Main()
     {
         ApplicationConfiguration.Initialize();
+
+        // Discover translations next to the .exe BEFORE constructing any form
+        // or service — Strings.T() lookups would otherwise return raw keys.
+        // The folder ships with the build (see DotMind.Desktop.csproj copy
+        // rules); if it has gone missing we surface a clear MessageBox and
+        // exit rather than render an English fallback.
+        var languagesDir = Path.Combine(AppContext.BaseDirectory, "languages");
+        try
+        {
+            Strings.Load(languagesDir);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(
+                $"Til fayllari (languages/*.ini) yuklanmadi:\n\n{ex.Message}",
+                "DotMind",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+            Environment.Exit(1);
+            return;
+        }
 
         var services = new ServiceCollection();
 

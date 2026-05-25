@@ -1,18 +1,25 @@
-// Workflow page: three clear actions for the active document.
+// Workflow page: three primary actions and three "tezkor ajratish" follow-ups.
 //
+// Primary row:
 //   1) Matn ajratib olish   — OCR / DOCX read, shows plain text
-//   2) Word'ga aylantirish  — full Claude layout + DocxBuilder
+//   2) Word'ga aylantirish  — full AI layout + DocxBuilder
 //   3) Brayl kitob to'plami — layout + proofread + image describe + tactile,
 //                             packaged into chapter/section folders
+//
+// Quick-extract row:
+//   4) Jadvallarni ajratish — .xlsx + _meaning.txt for every Table block
+//   5) Rasmlarni ajratish   — original bytes + optional _description.txt
+//   6) Kodlarni ajratish    — every Code block dumped as a runnable source file
 //
 // Each action runs end-to-end; user does not have to choose engines, options,
 // or sub-flags. A ProgressPanel above the log shows the operation's step
 // plan (with the current step highlighted), an overall progress bar, an
 // estimated time remaining, and a Cancel button. The Package flow auto-routes
-// DOCX inputs through the local DocxReader (no Claude call) and PDFs through
-// Claude vision; the first step label reflects the chosen path.
+// DOCX inputs through the local DocxReader (no AI call) and PDFs through
+// AI vision; the first step label reflects the chosen path.
 
 using DotMind.Core;
+using DotMind.Desktop.Engine.Cloud;
 using DotMind.Desktop.Forms.Controls;
 using DotMind.Desktop.Localization;
 using DotMind.Desktop.Services;
@@ -28,6 +35,15 @@ public sealed class OcrProcessingPage : UserControl
     private readonly ProgressPanel _progress;
     private readonly TextBox _logBox;
     private readonly Button[] _actionButtons;
+
+    // AI selection bar — provider + fast/smart model fields. Edits here are
+    // saved straight to AppSecrets so the choice persists across sessions and
+    // also drives the Settings → AI task routes (all three tasks point at the
+    // chosen provider).
+    private readonly ComboBox _aiProviderCombo;
+    private readonly TextBox _aiFastModelBox;
+    private readonly TextBox _aiSmartModelBox;
+    private bool _aiBarSuppressEvents;
 
     public OcrProcessingPage(LocalEngine api, AppStateService state)
     {
@@ -57,7 +73,19 @@ public sealed class OcrProcessingPage : UserControl
         };
         Controls.Add(_docLabel);
 
-        // Three big action cards
+        // AI selection bar — auto-saves to AppSecrets when the user changes
+        // provider or model. The chosen provider routes ALL three tasks
+        // (Layout/Proofread/Image) so that any button below uses it.
+        _aiProviderCombo = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            Width = 220,
+            Font = new Font("Segoe UI", 9.5f),
+        };
+        foreach (var id in SecretStore.KnownProviderIds) _aiProviderCombo.Items.Add(id);
+        _aiFastModelBox  = new TextBox { Width = 220, Font = new Font("Segoe UI", 9.5f) };
+        _aiSmartModelBox = new TextBox { Width = 220, Font = new Font("Segoe UI", 9.5f) };
+        Controls.Add(BuildAiBar());
         var actions = new FlowLayoutPanel
         {
             Dock = DockStyle.Top,
@@ -86,7 +114,48 @@ public sealed class OcrProcessingPage : UserControl
 
         actions.Controls.AddRange([extractBtn, convertBtn, packageBtn]);
         Controls.Add(actions);
-        _actionButtons = [extractBtn, convertBtn, packageBtn];
+
+        // Quick-extract row — smaller "Tezkor ajratish" buttons that pull
+        // tables / images / code blocks into their own folders without
+        // running the whole package pipeline.
+        var quickHeader = new Label
+        {
+            Text = Strings.T("processing.quick.title"),
+            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+            ForeColor = Color.FromArgb(0x33, 0x33, 0x55),
+            Dock = DockStyle.Top,
+            Height = 24,
+            Padding = new Padding(0, 4, 0, 2),
+        };
+        Controls.Add(quickHeader);
+
+        var quickActions = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            Height = 60,
+            Padding = new Padding(0, 0, 0, 8),
+            WrapContents = false,
+        };
+
+        var tablesBtn = MakeQuickButton(
+            Strings.T("processing.quick.tables"),
+            Color.FromArgb(0x0E, 0xA5, 0xE9));
+        tablesBtn.Click += async (_, _) => await ExtractTablesAsync();
+
+        var imagesBtn = MakeQuickButton(
+            Strings.T("processing.quick.images"),
+            Color.FromArgb(0xF5, 0x9E, 0x0B));
+        imagesBtn.Click += async (_, _) => await ExtractImagesAsync();
+
+        var codesBtn = MakeQuickButton(
+            Strings.T("processing.quick.codes"),
+            Color.FromArgb(0xEC, 0x48, 0x99));
+        codesBtn.Click += async (_, _) => await ExtractCodesAsync();
+
+        quickActions.Controls.AddRange([tablesBtn, imagesBtn, codesBtn]);
+        Controls.Add(quickActions);
+
+        _actionButtons = [extractBtn, convertBtn, packageBtn, tablesBtn, imagesBtn, codesBtn];
 
         // Progress panel — replaces the old single status label
         _progress = new ProgressPanel
@@ -109,8 +178,175 @@ public sealed class OcrProcessingPage : UserControl
         };
         Controls.Add(_logBox);
 
-        VisibleChanged += (_, _) => { if (Visible) UpdateDocLabel(); };
+        VisibleChanged += (_, _) =>
+        {
+            if (Visible)
+            {
+                UpdateDocLabel();
+                RefreshAiBar();
+                // Wire the warning prompt every time the page becomes visible.
+                // The factory's WarningPrompt is shared with the rest of the
+                // app — we install ours when the page is on top and remove it
+                // when navigating away so MessageBox doesn't pop up on the
+                // wrong owner.
+                _api.AiFactory.WarningPrompt = AskWarningAsync;
+            }
+            else
+            {
+                _api.AiFactory.WarningPrompt = null;
+            }
+        };
         _state.StateChanged += UpdateDocLabel;
+
+        _aiProviderCombo.SelectedIndexChanged += (_, _) =>
+        {
+            if (_aiBarSuppressEvents) return;
+            ApplyAiSelection(providerChanged: true);
+        };
+        _aiFastModelBox.Leave  += (_, _) => { if (!_aiBarSuppressEvents) ApplyAiSelection(providerChanged: false); };
+        _aiSmartModelBox.Leave += (_, _) => { if (!_aiBarSuppressEvents) ApplyAiSelection(providerChanged: false); };
+    }
+
+    private Panel BuildAiBar()
+    {
+        var panel = new Panel { Dock = DockStyle.Top, Height = 44, Padding = new Padding(0, 8, 0, 4) };
+        var label = new Label
+        {
+            Text = Strings.T("processing.ai.title"),
+            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+            ForeColor = Color.FromArgb(0x33, 0x33, 0x55),
+            AutoSize = true,
+            Location = new Point(0, 10),
+        };
+        panel.Controls.Add(label);
+
+        _aiProviderCombo.Location = new Point(80, 6);
+        panel.Controls.Add(_aiProviderCombo);
+
+        var fastLabel = new Label
+        {
+            Text = Strings.T("processing.ai.fast"),
+            Font = new Font("Segoe UI", 9f),
+            ForeColor = Color.FromArgb(0x44, 0x44, 0x66),
+            AutoSize = true,
+            Location = new Point(320, 10),
+        };
+        panel.Controls.Add(fastLabel);
+        _aiFastModelBox.Location = new Point(360, 6);
+        panel.Controls.Add(_aiFastModelBox);
+
+        var smartLabel = new Label
+        {
+            Text = Strings.T("processing.ai.smart"),
+            Font = new Font("Segoe UI", 9f),
+            ForeColor = Color.FromArgb(0x44, 0x44, 0x66),
+            AutoSize = true,
+            Location = new Point(600, 10),
+        };
+        panel.Controls.Add(smartLabel);
+        _aiSmartModelBox.Location = new Point(650, 6);
+        panel.Controls.Add(_aiSmartModelBox);
+        return panel;
+    }
+
+    private void RefreshAiBar()
+    {
+        _aiBarSuppressEvents = true;
+        try
+        {
+            var secrets = _api.GetSecrets();
+            // The "active" provider on this page mirrors whichever provider the
+            // Layout task is routed to (we keep the three task routes in sync
+            // when the user changes provider here).
+            var active = secrets.TaskRoutes.Layout;
+            var providerIdx = SecretStore.KnownProviderIds.ToList().IndexOf(active);
+            _aiProviderCombo.SelectedIndex = providerIdx >= 0 ? providerIdx : 0;
+            var p = secrets.GetOrAddProvider((string)_aiProviderCombo.SelectedItem!);
+            _aiFastModelBox.Text = p.ModelFast;
+            _aiSmartModelBox.Text = p.ModelSmart;
+        }
+        finally
+        {
+            _aiBarSuppressEvents = false;
+        }
+    }
+
+    private void ApplyAiSelection(bool providerChanged)
+    {
+        if (_aiProviderCombo.SelectedItem is not string providerId) return;
+        var secrets = _api.GetSecrets();
+
+        if (providerChanged)
+        {
+            // Switching provider pulls the persisted models for that provider
+            // back into the bar — overwrites whatever was on the page so the
+            // user sees what's actually saved.
+            var p = secrets.GetOrAddProvider(providerId);
+            _aiBarSuppressEvents = true;
+            try
+            {
+                _aiFastModelBox.Text  = p.ModelFast;
+                _aiSmartModelBox.Text = p.ModelSmart;
+            }
+            finally { _aiBarSuppressEvents = false; }
+        }
+
+        var (defaultFast, defaultSmart) = SecretStore.DefaultModelsFor(providerId);
+        var providerSecrets = secrets.GetOrAddProvider(providerId);
+        providerSecrets.ModelFast  = string.IsNullOrWhiteSpace(_aiFastModelBox.Text)  ? defaultFast  : _aiFastModelBox.Text.Trim();
+        providerSecrets.ModelSmart = string.IsNullOrWhiteSpace(_aiSmartModelBox.Text) ? defaultSmart : _aiSmartModelBox.Text.Trim();
+
+        // Mirror provider choice into the three task routes so any button on
+        // this page routes through the same backend.
+        secrets.TaskRoutes.Layout    = providerId;
+        secrets.TaskRoutes.Proofread = providerId;
+        secrets.TaskRoutes.Image     = providerId;
+        _api.UpdateSecrets(secrets);
+    }
+
+    private Task<bool> AskWarningAsync(UsageWarning warning)
+    {
+        // We're called from the engine's async path on a thread-pool thread;
+        // hop to the UI thread before showing the MessageBox.
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            BeginInvoke(new Action(() =>
+            {
+                var result = MessageBox.Show(
+                    FindForm() ?? (IWin32Window)this,
+                    warning.Message,
+                    Strings.T("ai.warning.title"),
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning);
+                tcs.TrySetResult(result == DialogResult.Yes);
+            }));
+        }
+        catch
+        {
+            tcs.TrySetResult(true); // can't show a dialog — fall through
+        }
+        return tcs.Task;
+    }
+
+    private static Button MakeQuickButton(string text, Color color)
+    {
+        var btn = new Button
+        {
+            Width = 230,
+            Height = 44,
+            Margin = new Padding(0, 0, 12, 0),
+            FlatStyle = FlatStyle.Flat,
+            BackColor = color,
+            ForeColor = Color.White,
+            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+            TextAlign = ContentAlignment.MiddleCenter,
+            Cursor = Cursors.Hand,
+            Text = text,
+            AccessibleName = text,
+        };
+        btn.FlatAppearance.BorderSize = 0;
+        return btn;
     }
 
     private static Button MakeActionButton(string text, string subtitle, Color color)
@@ -288,9 +524,9 @@ public sealed class OcrProcessingPage : UserControl
             Log("Cancelled.");
             _progress.Finish(false, "progress.cancelled");
         }
-        catch (DotMind.Desktop.Engine.Cloud.ClaudeApiException ex)
+        catch (DotMind.Desktop.Engine.Cloud.AiApiException ex)
         {
-            Log($"Claude API error ({ex.StatusCode}): {ex.Message}");
+            Log($"{ex.ProviderId} API error ({ex.StatusCode}): {ex.Message}");
             _progress.Finish(false, ex.StatusCode == 0 ? "processing.error.no_key" : "processing.error.api");
         }
         catch (Exception ex)
@@ -386,9 +622,107 @@ public sealed class OcrProcessingPage : UserControl
             Log("Cancelled.");
             _progress.Finish(false, "progress.cancelled");
         }
-        catch (DotMind.Desktop.Engine.Cloud.ClaudeApiException ex)
+        catch (DotMind.Desktop.Engine.Cloud.AiApiException ex)
         {
-            Log($"Claude API error ({ex.StatusCode}): {ex.Message}");
+            Log($"{ex.ProviderId} API error ({ex.StatusCode}): {ex.Message}");
+            _progress.Finish(false, ex.StatusCode == 0 ? "processing.error.no_key" : "processing.error.api");
+        }
+        catch (Exception ex)
+        {
+            Log($"ERROR: {ex.Message}");
+            _progress.Finish(false, "processing.error.generic");
+        }
+        finally
+        {
+            cts.Dispose();
+            SetBusy(false);
+        }
+    }
+
+    // -- 4-6) Quick extract: tables / images / codes ------------------------
+
+    private async Task ExtractTablesAsync() =>
+        await RunQuickExtractAsync(QuickKind.Tables);
+
+    private async Task ExtractImagesAsync() =>
+        await RunQuickExtractAsync(QuickKind.Images);
+
+    private async Task ExtractCodesAsync() =>
+        await RunQuickExtractAsync(QuickKind.Codes);
+
+    private enum QuickKind { Tables, Images, Codes }
+
+    private async Task RunQuickExtractAsync(QuickKind kind)
+    {
+        var doc = RequireDoc();
+        if (doc is null) return;
+
+        _logBox.Clear();
+        Log($"{Strings.T("processing.log.file")}: {doc.Filename}");
+        SetBusy(true);
+
+        // Centralised plan (mime-aware: DOCX skips the vision call). Uses the
+        // same Plans.For factory as the other three primary actions so the
+        // ProgressPanel renders an identical step list.
+        var action = kind switch
+        {
+            QuickKind.Tables => ProgressAction.QuickTables,
+            QuickKind.Images => ProgressAction.QuickImages,
+            QuickKind.Codes  => ProgressAction.QuickCodes,
+            _ => ProgressAction.QuickTables,
+        };
+        var plan = Plans.For(action, doc.MimeType);
+        var (cts, reporter) = StartProgress(plan);
+
+        try
+        {
+            // Reuse the cached DOCX if the user already converted; otherwise
+            // pay for vision once. The same caching trick the package flow uses.
+            var cachedDocx = _state.GetConvertedDocxFor(doc.Id);
+            LayoutDocument? layout;
+            if (cachedDocx is not null)
+            {
+                Log(Strings.T("processing.log.step.layout_from_docx"));
+                layout = await _api.ReadDocxAsLayoutAsync(
+                    cachedDocx, reporter, progressStepIndex: 0, ct: cts.Token);
+            }
+            else
+            {
+                Log(Strings.T("processing.log.step.layout_from_docx"));
+                layout = await _api.ExtractLayoutAsync(
+                    doc.Id, reporter, progressStepIndex: 0, ct: cts.Token);
+            }
+            if (layout is null)
+            {
+                Log("ERROR: " + Strings.T("processing.error.no_doc"));
+                _progress.Finish(false, "processing.error.no_doc");
+                return;
+            }
+            Log("     " + string.Format(Strings.T("processing.log.blocks"), layout.Blocks.Count, layout.Images.Count));
+
+            var bookTitle = layout.Title ?? Path.GetFileNameWithoutExtension(doc.Filename);
+            string outDir = kind switch
+            {
+                QuickKind.Tables => await _api.ExtractTablesAsync(layout, bookTitle, reporter, progressStepIndex: 1, ct: cts.Token),
+                QuickKind.Images => await _api.ExtractImagesAsync(layout, bookTitle, describe: true, progress: reporter, progressStepIndex: 1, ct: cts.Token),
+                QuickKind.Codes  => await _api.ExtractCodesAsync(layout, bookTitle, reporter, progressStepIndex: 1, ct: cts.Token),
+                _ => string.Empty,
+            };
+
+            Log(string.Format(Strings.T("processing.quick.done"), outDir));
+            _progress.Finish(true, "processing.quick.done.status");
+
+            try { System.Diagnostics.Process.Start("explorer.exe", outDir); }
+            catch { /* ignore */ }
+        }
+        catch (OperationCanceledException)
+        {
+            Log("Cancelled.");
+            _progress.Finish(false, "progress.cancelled");
+        }
+        catch (DotMind.Desktop.Engine.Cloud.AiApiException ex)
+        {
+            Log($"{ex.ProviderId} API error ({ex.StatusCode}): {ex.Message}");
             _progress.Finish(false, ex.StatusCode == 0 ? "processing.error.no_key" : "processing.error.api");
         }
         catch (Exception ex)

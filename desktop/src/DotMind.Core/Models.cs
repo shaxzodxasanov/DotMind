@@ -79,6 +79,8 @@ public enum BlockType
     /// <summary>Footnote / snoska — preserved separately so DocxBuilder emits real Word footnotes.</summary>
     Footnote,
     PageBreak,
+    /// <summary>Source-code block (HTML / JavaScript / Python / CSS / SQL / shell).</summary>
+    Code,
 }
 
 public sealed record TextSpan(
@@ -110,7 +112,11 @@ public sealed record LayoutBlock(
     /// <summary>One-sentence purpose Claude inferred for a table. Goes into _meaning.txt.</summary>
     string? TablePurpose = null,
     /// <summary>Title of the enclosing chapter; used to build the chapter folder name.</summary>
-    string? ChapterTitle = null);
+    string? ChapterTitle = null,
+    /// <summary>Code language hint for Code blocks: "html", "javascript", "python", "css", "sql", "shell", or null.</summary>
+    string? CodeLang = null,
+    /// <summary>Optional source file name carried in the textbook ("index.html"). Drives the on-disk name.</summary>
+    string? CodeFile = null);
 
 public sealed record ExtractedImage(
     string Ref,

@@ -105,9 +105,29 @@ public sealed class DocxBuilder
             case BlockType.PageBreak:
                 sb.Append("""<w:p><w:r><w:br w:type="page"/></w:r></w:p>""");
                 break;
+            case BlockType.Code:
+                EmitCode(sb, block.Spans);
+                break;
             default:
                 EmitParagraph(sb, block.Spans);
                 break;
+        }
+    }
+
+    private static void EmitCode(StringBuilder sb, IReadOnlyList<TextSpan> spans)
+    {
+        // Split the verbatim code into individual paragraphs per line, so
+        // Word preserves the indentation and lets a teacher copy-paste it
+        // back into an IDE without reformatting.
+        var body = string.Concat(spans.Select(s => s.Text));
+        var lines = body.Replace("\r\n", "\n").Split('\n');
+        foreach (var line in lines)
+        {
+            sb.Append("""<w:p><w:pPr><w:pStyle w:val="CodeBlock"/></w:pPr><w:r><w:rPr>""");
+            sb.Append("""<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas"/></w:rPr>""");
+            sb.Append("""<w:t xml:space="preserve">""");
+            sb.Append(XmlEscape(line));
+            sb.Append("</w:t></w:r></w:p>");
         }
     }
 
@@ -273,6 +293,9 @@ public sealed class DocxBuilder
             <w:rPr><w:rFonts w:ascii="Cambria Math" w:hAnsi="Cambria Math"/></w:rPr></w:style>
           <w:style w:type="paragraph" w:styleId="ListParagraph"><w:name w:val="List Paragraph"/>
             <w:pPr><w:ind w:left="720"/></w:pPr></w:style>
+          <w:style w:type="paragraph" w:styleId="CodeBlock"><w:name w:val="Code Block"/>
+            <w:pPr><w:spacing w:before="40" w:after="40"/><w:ind w:left="240"/></w:pPr>
+            <w:rPr><w:rFonts w:ascii="Consolas" w:hAnsi="Consolas"/><w:sz w:val="20"/></w:rPr></w:style>
         </w:styles>
         """;
 

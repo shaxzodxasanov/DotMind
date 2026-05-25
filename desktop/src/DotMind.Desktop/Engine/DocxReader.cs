@@ -307,6 +307,7 @@ public sealed class DocxReader
             if (s.Contains("heading2")) return BlockType.Heading2;
             if (s.Contains("heading3") || s.Contains("heading4") || s.Contains("heading5")) return BlockType.Heading3;
             if (s.Contains("caption")) return BlockType.Caption;
+            if (s.Contains("codeblock") || s.Contains("sourcecode")) return BlockType.Code;
             if (s.Contains("listbullet") || s.Contains("listparagraph") && inList) return BlockType.BulletItem;
             if (s.Contains("listnumber")) return BlockType.NumberedItem;
         }

@@ -1,11 +1,12 @@
-// Image-description service backed by Claude vision.
+// Image-description service backed by the AI provider routed for the Image
+// task (Settings → AI → Vazifa marshrutlash → Image).
 //
 // The model receives the image bytes and is asked to return a structured
 // JSON description: a short caption (used for the figure label and the
 // braille short-form), a long description (used for the .docx description
 // file), the prominent objects/colors, and an overall mood tag. The output
-// always uses the Smart tier — image-heavy calls benefit most from Opus's
-// vision quality, and there is usually a small number of figures per book
+// always uses the Smart tier — image-heavy calls benefit most from the
+// stronger model, and there is usually a small number of figures per book
 // so cost stays bounded.
 
 using System.Text.Json;
@@ -13,7 +14,7 @@ using DotMind.Core;
 
 namespace DotMind.Desktop.Engine.Cloud;
 
-public sealed class ClaudeImageService
+public sealed class ImageService
 {
     private const string SystemPrompt = """
         You describe an image for a Uzbek-language document. Return a strict
@@ -34,24 +35,33 @@ public sealed class ClaudeImageService
         - Output ONLY the JSON object. No commentary, no markdown fences.
         """;
 
-    private readonly ClaudeClient _client;
+    private readonly AiClientFactory _factory;
 
-    public ClaudeImageService(ClaudeClient client)
+    public ImageService(AiClientFactory factory)
     {
-        _client = client;
+        _factory = factory;
     }
 
     public async Task<ImageDescription> DescribeAsync(
-        byte[] imageBytes, string mediaType, CancellationToken ct = default)
+        byte[] imageBytes, string mediaType, string? fileName = null, CancellationToken ct = default)
     {
+        var client = _factory.For(AiTask.Image);
+        if ((client.Capabilities & AiCapabilities.Image) != AiCapabilities.Image)
+            throw new AiApiException(
+                client.ProviderId, 0,
+                $"{client.DisplayName} rasmlarni tahlil qila olmaydi. Sozlamalardan Image vazifasini boshqa provayderga marshrutlang.");
+
         var content = new[]
         {
-            ClaudeClient.Image(imageBytes, mediaType),
-            ClaudeClient.Text("Describe this image as the system prompt requires."),
+            AiContent.ForImage(imageBytes, mediaType, fileName),
+            AiContent.ForText("Describe this image as the system prompt requires."),
         };
-        var json = await _client.CompleteAsync(content, ClaudeTier.Smart, SystemPrompt, maxTokens: 1500, ct);
+        var json = await client.CompleteAsync(content, AiTier.Smart, SystemPrompt, maxTokens: 1500, ct);
         return Parse(json);
     }
+
+    /// <summary>True when the routed Image provider has an API key configured.</summary>
+    public bool IsConfigured => _factory.For(AiTask.Image).IsConfigured;
 
     private static ImageDescription Parse(string raw)
     {

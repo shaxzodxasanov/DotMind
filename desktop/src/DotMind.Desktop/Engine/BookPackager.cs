@@ -39,7 +39,7 @@ public sealed class BookPackager
         string rootDir,
         string bookTitle,
         LiblouisService braille,
-        ClaudeImageService? imageService,
+        ImageService? imageService,
         string language = "uz-latn",
         int grade = 1,
         IProgress<ProgressReport>? progress = null,
@@ -92,12 +92,13 @@ public sealed class BookPackager
         }
         progress?.Report(new ProgressReport(Step(StepBrl), 1));
 
-        // 4) Images + tables share the last "assets" step. The fraction is
-        //    advanced by (i+1)/(N+M) so the bar moves smoothly across both
-        //    sub-loops.
+        // 4) Images + tables + code blocks share the last "assets" step. The
+        //    fraction is advanced by (i+1)/total so the bar moves smoothly
+        //    across all sub-loops.
         var tableCount = layout.Blocks.Count(b =>
             b.Type == BlockType.Table && b.TableRows is { Count: > 0 });
-        var totalAssets = Math.Max(1, layout.Images.Count + tableCount);
+        var codeCount = layout.Blocks.Count(b => b.Type == BlockType.Code);
+        var totalAssets = Math.Max(1, layout.Images.Count + tableCount + codeCount);
         var assetsDone = 0;
 
         var packaged = new List<PackagedImage>();
@@ -124,21 +125,33 @@ public sealed class BookPackager
             var originalPath = Path.Combine(sectionDir, baseName + ext);
             await File.WriteAllBytesAsync(originalPath, img.Bytes, ct);
 
-            string? descTxt = null;
-            string? descBrl = null;
             ImageDescription? desc = null;
             if (imageService is not null)
             {
-                try { desc = await imageService.DescribeAsync(img.Bytes, img.MediaType, ct); }
+                try { desc = await imageService.DescribeAsync(img.Bytes, img.MediaType, baseName + ext, ct); }
                 catch (OperationCanceledException) { throw; }
                 catch { /* Per-image failure is non-fatal. */ }
             }
 
+            // Description file is ALWAYS written — the Kitob/Bob/Mavzu/Sahifa
+            // metadata is the user's source-tracking anchor and shouldn't
+            // disappear just because the AI describer is offline.
+            var blockIdxForImage = LayoutContext.FindImageBlockIndex(layout.Blocks, img.Ref);
+            string? topicForImage = blockIdxForImage >= 0
+                ? LayoutContext.FindNearestHeading(layout.Blocks, blockIdxForImage)
+                : null;
+            string? chapterTitleForImage = blockIdxForImage >= 0
+                ? layout.Blocks[blockIdxForImage].ChapterTitle
+                : null;
+            var descTxt = Path.Combine(sectionDir, baseName + "_description.txt");
+            await File.WriteAllTextAsync(
+                descTxt,
+                ImageExtractor.BuildDescription(bookTitle, img, chapterTitleForImage, topicForImage, desc),
+                new UTF8Encoding(false), ct);
+
+            string? descBrl = null;
             if (desc is not null)
             {
-                descTxt = Path.Combine(sectionDir, baseName + "_description.txt");
-                await File.WriteAllTextAsync(descTxt, BuildImageDescriptionText(desc), new UTF8Encoding(false), ct);
-
                 var brl = braille.Translate(desc.LongDescription, language, grade).Unicode;
                 descBrl = Path.Combine(sectionDir, baseName + "_description.brl");
                 await File.WriteAllTextAsync(descBrl, brl, new UTF8Encoding(false), ct);
@@ -182,9 +195,48 @@ public sealed class BookPackager
             var xlsxPath = Path.Combine(sectionDir, name + ".xlsx");
             _xlsx.Write(xlsxPath, block.TableRows, sheetName: name);
 
-            var meaning = BuildTableMeaningText(block, tableIndex);
+            var blockIndex = layout.Blocks.ToList().IndexOf(block);
+            var meaning = TableExtractor.BuildMeaning(layout, blockIndex, tableIndex, bookTitle);
             var meaningPath = Path.Combine(sectionDir, name + "_meaning.txt");
             await File.WriteAllTextAsync(meaningPath, meaning, new UTF8Encoding(false), ct);
+            assetsDone++;
+        }
+
+        // 6) Code blocks: HTML / JS / Python snippets — each lands in its
+        //    chapter folder as a standalone source file the student can run.
+        var codeIndex = 0;
+        foreach (var block in layout.Blocks)
+        {
+            if (block.Type != BlockType.Code) continue;
+            ct.ThrowIfCancellationRequested();
+            codeIndex++;
+
+            var ext = CodeExtractor.LangToExt(block.CodeLang);
+            var fallback = $"{(block.ChapterNumber ?? 0):D2}.{codeIndex:D2}-kod{ext}";
+            var fileName = Sanitise(string.IsNullOrWhiteSpace(block.CodeFile) ? fallback : block.CodeFile!);
+
+            progress?.Report(new ProgressReport(
+                Step(StepAssets),
+                (double)assetsDone / totalAssets,
+                ItemIndex: codeIndex,
+                ItemCount: codeCount,
+                DetailKey: "progress.detail.code",
+                DetailArg: fileName));
+
+            var chapter = block.ChapterNumber ?? 0;
+            var sectionDir = chapterDirs.TryGetValue(chapter, out var cd)
+                ? cd
+                : Path.Combine(rootDir, "00_Boshqa");
+            Directory.CreateDirectory(sectionDir);
+
+            var codePath = Path.Combine(sectionDir, fileName);
+            var body = string.Concat(block.Spans.Select(s => s.Text));
+            var codeBlockIndex = layout.Blocks.ToList().IndexOf(block);
+            var codeTopic = LayoutContext.FindNearestHeading(layout.Blocks, codeBlockIndex);
+            var codeHeader = LayoutContext.BuildSourceHeader(
+                bookTitle, block.ChapterNumber, block.ChapterTitle, codeTopic, block.Page);
+            var codeContent = CodeExtractor.ComposeFile(block.CodeLang, codeHeader, body);
+            await File.WriteAllTextAsync(codePath, codeContent, new UTF8Encoding(false), ct);
             assetsDone++;
         }
 
@@ -245,42 +297,6 @@ public sealed class BookPackager
         return map;
     }
 
-    // -- description / meaning files -----------------------------------------
-
-    private static string BuildImageDescriptionText(ImageDescription desc)
-    {
-        var sb = new StringBuilder();
-        sb.AppendLine("Qisqa nomi: " + desc.ShortCaption);
-        sb.AppendLine();
-        sb.AppendLine("Ta'lim maqsadi:");
-        sb.AppendLine(desc.LongDescription);
-        if (desc.Objects.Count > 0)
-        {
-            sb.AppendLine();
-            sb.AppendLine("Asosiy elementlar: " + string.Join(", ", desc.Objects));
-        }
-        if (desc.Colors.Count > 0) sb.AppendLine("Ranglar: " + string.Join(", ", desc.Colors));
-        if (!string.IsNullOrWhiteSpace(desc.Mood)) sb.AppendLine("Kayfiyat: " + desc.Mood);
-        return sb.ToString().TrimEnd();
-    }
-
-    private static string BuildTableMeaningText(LayoutBlock block, int idx)
-    {
-        var sb = new StringBuilder();
-        var name = block.TableName ?? $"{idx}-jadval";
-        sb.AppendLine($"Jadval: {name}");
-        if (!string.IsNullOrWhiteSpace(block.TablePurpose))
-        {
-            sb.AppendLine();
-            sb.AppendLine("Maqsad:");
-            sb.AppendLine(block.TablePurpose);
-        }
-        sb.AppendLine();
-        sb.AppendLine("Tuzilishi:");
-        sb.AppendLine(TableSemantics.Linearise(block, tableNumber: idx) ?? "(bo'sh jadval)");
-        return sb.ToString().TrimEnd();
-    }
-
     // -- helpers -------------------------------------------------------------
 
     private static string LayoutToPlainText(LayoutDocument layout)
@@ -299,6 +315,7 @@ public sealed class BookPackager
                 case BlockType.Caption:
                 case BlockType.Footnote:
                 case BlockType.Formula:    // already in braille after ApplyMathBraille
+                case BlockType.Code:       // emitted verbatim — braille reader hears it line-by-line
                     sb.AppendLine(JoinSpans(b.Spans)).AppendLine();
                     break;
                 case BlockType.Table:

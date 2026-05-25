@@ -1,516 +1,113 @@
-// Centralised i18n lookup.
+// Disk-driven i18n lookup.
 //
-// Each UI string lives under a stable key like "dashboard.title". The three
-// dictionaries below carry the Uzbek (Latin), English, and Russian
-// translations; missing keys fall back to the Uzbek string so we never show
-// a raw "dashboard.title" placeholder in the UI.
+// At startup Program.cs calls Strings.Load(languagesDir) which scans
+// "<exe-dir>/languages/*.ini". Each file has the shape:
 //
-// `Current` is set once during startup from AppSecrets.InterfaceLanguage and
-// re-applied when the user picks a different language in Settings (which
-// also asks them to restart — Windows Forms controls capture their label
-// text at construction, so a true hot-swap would mean rebuilding every
-// page).
+//   [meta]
+//   code=uz
+//   display=O'zbek
+//
+//   [strings]
+//   app.title=DotMind — Brayl yordamchi
+//   ...
+//
+// Adding a new language is a matter of dropping a new .ini file into that
+// folder; Settings → Umumiy → "Interfeys tili" enumerates whatever Strings
+// found at startup and lets the user pick.
+//
+// Lookup falls back to "uz" first, then to any available language, then to
+// the raw key (so a missing string is loud but doesn't crash the page).
+//
+// The class is **not** thread-safe by design: load happens once on the UI
+// thread at startup, SetFromCode runs on UI events, and T(key) is read-only
+// thereafter.
 
 namespace DotMind.Desktop.Localization;
 
-public enum UiLanguage { Uz, En, Ru }
-
 public static class Strings
 {
-    public static UiLanguage Current { get; set; } = UiLanguage.Uz;
+    private static readonly Dictionary<string, LanguageEntry> _languages = new(StringComparer.OrdinalIgnoreCase);
+    private static string _currentCode = "uz";
 
-    public static string T(string key) => Current switch
+    public static string CurrentCode => _currentCode;
+
+    public static IReadOnlyList<(string Code, string Display)> Available =>
+        _languages
+            .Select(kv => (kv.Key, kv.Value.Display))
+            .OrderBy(t => t.Item1, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+    public static string T(string key)
     {
-        UiLanguage.En => En.GetValueOrDefault(key, Uz.GetValueOrDefault(key, key)),
-        UiLanguage.Ru => Ru.GetValueOrDefault(key, Uz.GetValueOrDefault(key, key)),
-        _ => Uz.GetValueOrDefault(key, key),
-    };
+        if (_languages.TryGetValue(_currentCode, out var current) && current.Strings.TryGetValue(key, out var v))
+            return v;
+        // Fallback: explicit "uz" first (the source language for this app),
+        // then any other language we have, finally the raw key.
+        if (_languages.TryGetValue("uz", out var uz) && uz.Strings.TryGetValue(key, out var uzv))
+            return uzv;
+        foreach (var lang in _languages.Values)
+            if (lang.Strings.TryGetValue(key, out var any)) return any;
+        return key;
+    }
 
     public static void SetFromCode(string? code)
     {
-        Current = (code ?? "uz").ToLowerInvariant() switch
+        var normalized = (code ?? "uz").Trim().ToLowerInvariant();
+        if (_languages.ContainsKey(normalized))
         {
-            "en" => UiLanguage.En,
-            "ru" => UiLanguage.Ru,
-            _ => UiLanguage.Uz,
-        };
+            _currentCode = normalized;
+            return;
+        }
+        // Unknown code — pick the first available language (alphabetical) or
+        // leave it as the existing value if we have nothing.
+        if (_languages.Count > 0)
+            _currentCode = _languages.Keys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase).First();
     }
 
-    public static string CurrentCode => Current switch
+    /// <summary>
+    /// Discover and load every <c>*.ini</c> file under <paramref name="languagesDir"/>.
+    /// Throws <see cref="InvalidOperationException"/> when the folder is
+    /// missing or contains no valid language files — the app refuses to start
+    /// in that state so the user sees a clear error instead of an English
+    /// fallback or raw keys.
+    /// </summary>
+    public static void Load(string languagesDir)
     {
-        UiLanguage.En => "en",
-        UiLanguage.Ru => "ru",
-        _ => "uz",
-    };
+        _languages.Clear();
+        if (!Directory.Exists(languagesDir))
+            throw new InvalidOperationException(
+                $"languages/ papkasi topilmadi: {languagesDir}. Ilova bilan keladigan .ini fayllarni tiklang.");
 
-    // -- Uzbek (Latin) — fallback language ----------------------------------
+        foreach (var path in Directory.GetFiles(languagesDir, "*.ini"))
+        {
+            try
+            {
+                var ini = IniReader.Parse(path);
+                var code = ini.Get("meta", "code")?.Trim().ToLowerInvariant();
+                var display = ini.Get("meta", "display")?.Trim();
+                if (string.IsNullOrEmpty(code) || string.IsNullOrEmpty(display)) continue;
+                if (!ini.Sections.TryGetValue("strings", out var strings)) continue;
+                _languages[code] = new LanguageEntry(display, new Dictionary<string, string>(strings, StringComparer.Ordinal));
+            }
+            catch
+            {
+                // Skip malformed files rather than abort the whole startup —
+                // a syntax bug in one file shouldn't take down every language.
+            }
+        }
+        if (_languages.Count == 0)
+            throw new InvalidOperationException(
+                $"languages/ papkasida ishlatib bo'ladigan .ini topilmadi: {languagesDir}.");
+    }
 
-    private static readonly Dictionary<string, string> Uz = new()
+    /// <summary>Test-only: clear all loaded languages. Pair with <see cref="Load"/>.</summary>
+    internal static void ResetForTests() => _languages.Clear();
+
+    /// <summary>Test-only: inject a language without touching disk.</summary>
+    internal static void RegisterForTests(string code, string display, IDictionary<string, string> strings)
     {
-        // App-wide
-        ["app.title"] = "DotMind — Brayl yordamchi",
-        ["app.subtitle"] = "Kitobni brayl yozuviga aylantiruvchi vosita",
-        ["app.about.title"] = "DotMind haqida",
-        ["app.about.body"] = "DotMind\nBrayl yordamchi vosita\n\nLokal ish — backend talab qilinmaydi.",
+        _languages[code] = new LanguageEntry(display, new Dictionary<string, string>(strings, StringComparer.Ordinal));
+    }
 
-        // Sidebar / navigation
-        ["nav.dashboard"] = "Bosh sahifa",
-        ["nav.processing"] = "Ishlov berish",
-        ["nav.braille"] = "Brayl o'qish",
-        ["nav.image"] = "Rasm tasviri",
-        ["nav.tables"] = "Jadvallar",
-        ["nav.export"] = "Eksport",
-        ["nav.settings"] = "Sozlamalar",
-        ["nav.active_doc"] = "Faol fayl",
-        ["nav.active_doc.none"] = "(tanlanmagan) — Ctrl+O",
-        ["nav.status.checking"] = "Tekshirilmoqda…",
-        ["nav.status.ready"] = "Vosita tayyor",
-        ["nav.status.degraded"] = "Vosita to'liq tayyor emas",
-
-        // Menu
-        ["menu.file"] = "&Fayl",
-        ["menu.file.open"] = "&Faylni ochish…",
-        ["menu.file.exit"] = "&Chiqish",
-        ["menu.view"] = "&Ko'rinish",
-        ["menu.window"] = "&Oyna",
-        ["menu.window.close_all"] = "&Barcha oynalarni yopish",
-        ["menu.help"] = "&Yordam",
-        ["menu.help.shortcuts"] = "&Tugmalar yorlig'i…",
-        ["menu.help.about"] = "&DotMind haqida",
-
-        // Dashboard
-        ["dashboard.dropzone"] = "Faylni shu yerga sudrab tashlang yoki bosing\n(PDF, DOCX, PNG, JPG)",
-        ["dashboard.active_doc_prefix"] = "  ✓  Faol fayl: ",
-        ["dashboard.card.extract.title"] = "Matn ajratib olish",
-        ["dashboard.card.extract.sub"] = "PDF yoki rasmdan matnni o'qib chiqarish",
-        ["dashboard.card.convert.title"] = "Word'ga aylantirish",
-        ["dashboard.card.convert.sub"] = "Sarlavhalar, jadval, rasm bilan formatlangan DOCX",
-        ["dashboard.card.package.title"] = "Brayl kitob to'plami",
-        ["dashboard.card.package.sub"] = "Bob/bo'lim papkalari, rasm tasviri, nuqtali grafika",
-        ["dashboard.card.print.title"] = "Brayl printerga chop etish",
-        ["dashboard.card.print.sub"] = "Mavjud BRF faylni printerga yuborish",
-        ["dashboard.recent"] = "So'nggi fayllar",
-        ["dashboard.col.filename"] = "Fayl nomi",
-        ["dashboard.col.size"] = "Hajmi",
-        ["dashboard.col.uploaded"] = "Yuklangan",
-        ["dashboard.nofile.title"] = "Fayl tanlanmagan",
-        ["dashboard.nofile.body"] = "Avval faylni oching (yuqoridagi maydonga tashlang yoki Ctrl+O).",
-
-        // Processing page
-        ["processing.title"] = "Ishlov berish",
-        ["processing.active_prefix"] = "Faol fayl:  ",
-        ["processing.no_file"] = "Fayl tanlanmagan. Dashboard sahifasidan oching yoki Ctrl+O bosing.",
-        ["processing.action.extract"] = "📝  Matn ajratib olish",
-        ["processing.action.extract.sub"] = "PDF/DOCX/rasmdan oddiy matnni tezkor o'qib chiqarish",
-        ["processing.action.convert"] = "📘  Word'ga aylantirish",
-        ["processing.action.convert.sub"] = "Sarlavhalar, jadval, rasm bilan formatlangan DOCX (Claude vision)",
-        ["processing.action.package"] = "⠿  Brayl kitob to'plami",
-        ["processing.action.package.sub"] = "Bob/bo'lim papkalar, rasm tasviri, nuqtali grafika, brayl matn",
-        ["processing.status.ready"] = "Tayyor.",
-        ["processing.status.running.extract"] = "Matn ajratib olinmoqda…",
-        ["processing.status.running.convert"] = "Word'ga aylantirilmoqda… (Claude vision)",
-        ["processing.status.running.package"] = "Brayl kitob to'plami yaratilmoqda…",
-        ["processing.status.done.extract"] = "Tayyor — {0} sahifa, {1} belgi.",
-        ["processing.status.done.docx"] = "DOCX tayyor.",
-        ["processing.status.done.package"] = "Brayl kitob to'plami tayyor.",
-        ["processing.error.no_doc"] = "Hujjat topilmadi.",
-        ["processing.error.no_key"] = "Claude API kaliti kiritilmagan — Sozlamalar.",
-        ["processing.error.api"] = "Claude API xatosi.",
-        ["processing.error.generic"] = "Xato yuz berdi.",
-        ["processing.error.package_needs_docx.title"] = "Word fayl talab qilinadi",
-        ["processing.error.package_needs_docx.body"] = "Brayl kitob to'plami faqat Word (DOCX) faylidan yaratiladi.\n\nAvval «Word'ga aylantirish» tugmasini bosing, so'ng qayta urining.",
-        ["processing.log.file"] = "Fayl",
-        ["processing.log.step.layout"] = "1/3  Maket aniqlanmoqda…",
-        ["processing.log.step.layout_from_docx"] = "1/3  Avval konvertirlangan DOCX dan o'qilmoqda (Claude'ga qayta murojaat qilinmaydi)…",
-        ["processing.log.step.proofread"] = "2/3  Tahrir tekshiruvi (Claude)…",
-        ["processing.log.step.write"] = "3/3  Bob/bo'lim papkalari, brayl, rasm tasviri va nuqtali grafika yozilmoqda…",
-        ["processing.log.blocks"] = "Bloklar: {0}, rasmlar: {1}",
-        ["processing.log.issues"] = "Topilgan xatoliklar: {0}  |  Avto-qabul: {1}",
-        ["processing.log.package_done"] = "To'plam yaratildi: {0}",
-
-        // Settings
-        ["settings.title"] = "Sozlamalar",
-        ["settings.tab.general"] = "Umumiy",
-        ["settings.tab.ai"] = "AI",
-        ["settings.tab.braille"] = "Brayl",
-        ["settings.tab.engines"] = "Vositalar",
-        ["settings.lang.label"] = "Interfeys tili:",
-        ["settings.lang.note"] = "Til o'zgartirilgandan keyin ilovani qayta ishga tushiring.",
-        ["settings.dataDir"] = "Lokal ma'lumot papkasi:",
-        ["settings.openFolder"] = "Papkani ochish",
-        ["settings.offlineMode"] = "Offlayn rejim",
-        ["settings.cloudSync"] = "Bulutga sinxronlash",
-        ["settings.claudeKey"] = "Claude API kalit:",
-        ["settings.claudeKey.note"] = "DPAPI bilan shifrlangan holda %LOCALAPPDATA%\\DotMind ichida saqlanadi. Boshqa foydalanuvchi/kompyuterda ochilmaydi.",
-        ["settings.modelFast"] = "Tez model (oddiy ishlar uchun):",
-        ["settings.modelSmart"] = "Aqlli model (formula/ilmiy uchun):",
-        ["settings.autoProofread"] = "Tekshiruvni avto-qabul qilish",
-        ["settings.liblouisDir"] = "Liblouis papkasi (liblouis.dll + tables/ joylashgan joy):",
-        ["settings.liblouisDir.placeholder"] = "C:\\Program Files\\liblouis  (bo'sh qoldirilsa ichki C# vositadan foydalanadi)",
-        ["settings.browse"] = "Tanlash…",
-        ["settings.defaultLang"] = "Standart brayl tili:",
-        ["settings.defaultGrade"] = "Standart brayl darajasi:",
-        ["settings.engines.col.service"] = "Xizmat",
-        ["settings.engines.col.engine"] = "Vosita",
-        ["settings.engines.col.status"] = "Holat",
-        ["settings.engines.refresh"] = "Yangilash",
-        ["settings.save"] = "Saqlash",
-        ["settings.saved"] = "Sozlamalar saqlandi.",
-        ["settings.savefail"] = "Saqlab bo'lmadi: {0}",
-        ["settings.refreshfail"] = "Yangilab bo'lmadi: {0}",
-        ["settings.status.live"] = "Faol",
-        ["settings.status.local"] = "Lokal",
-
-        // Common
-        ["common.error"] = "Xato",
-        ["common.cancel"] = "Bekor qilish",
-        ["common.ok"] = "OK",
-        ["filter.docs"] = "Hujjatlar",
-        ["filter.all"] = "Barchasi",
-        ["filter.braille"] = "Brayl fayllar",
-        ["dialog.openfile.title"] = "Faylni oching",
-
-        // Export page
-        ["export.help"] = "BRF (yoki BRL/TXT) faylni tanlab, brayl printerga jo'natish uchun ishlatiladi.",
-        ["export.print_brf"] = "🖨  Brayl printerga chop etish…",
-        ["export.dialog.pick_brf"] = "BRF faylni tanlang",
-        ["export.cancelled"] = "Bekor qilindi.",
-        ["export.sent"] = "Yuborildi: {0}",
-        ["export.failed"] = "Chop etib bo'lmadi: {0}",
-
-        // Progress panel — shared across every long-running operation
-        ["progress.title.upload"]   = "Fayl yuklanmoqda",
-        ["progress.title.extract"]  = "Matn ajratilmoqda",
-        ["progress.title.convert"]  = "Word'ga aylantirilmoqda",
-        ["progress.title.package"]  = "Brayl kitob to'plami yaratilmoqda",
-        ["progress.step.upload.1"]         = "Faylni nusxalash",
-        ["progress.step.extract.1.pdf"]    = "Faylni ochish",
-        ["progress.step.extract.1.docx"]   = "DOCXdan matnni o'qish",
-        ["progress.step.extract.2"]        = "Matnni ajratish",
-        ["progress.step.convert.1.pdf"]    = "Maketni aniqlash (Claude vision)",
-        ["progress.step.convert.1.docx"]   = "DOCXdan maketni o'qish",
-        ["progress.step.convert.2"]        = "DBT-ready DOCXga yozish",
-        ["progress.step.package.1.pdf"]    = "Maketni aniqlash (Claude vision)",
-        ["progress.step.package.1.docx"]   = "DOCXdan maketni o'qish",
-        ["progress.step.package.2"]        = "Tahrir tekshiruvi (Claude)",
-        ["progress.step.package.3"]        = "Matematik formulalarni brayl yozuviga o'tkazish",
-        ["progress.step.package.4"]        = "DBT-ready DOCX yozish",
-        ["progress.step.package.5"]        = "Brayl Unicode (.brl) yozish",
-        ["progress.step.package.6"]        = "Rasm tasvirlari va jadvallar yozilmoqda",
-        ["progress.eta"]            = "Taxminiy vaqt: {0}",
-        ["progress.step_of"]        = "Qadam {0} / {1}",
-        ["progress.cancel"]         = "Bekor qilish",
-        ["progress.cancelled"]      = "Operatsiya bekor qilindi.",
-        ["progress.detail.bytes"]   = "{0}",
-        ["progress.detail.image"]   = "Rasm {0}/{1} — {2}",
-        ["progress.detail.table"]   = "Jadval {0}/{1} — {2}",
-    };
-
-    // -- English ------------------------------------------------------------
-
-    private static readonly Dictionary<string, string> En = new()
-    {
-        ["app.title"] = "DotMind — Braille assistant",
-        ["app.subtitle"] = "Turn books into braille",
-        ["app.about.title"] = "About DotMind",
-        ["app.about.body"] = "DotMind\nBraille assistant\n\nLocal engine — no backend required.",
-
-        ["nav.dashboard"] = "Dashboard",
-        ["nav.processing"] = "Processing",
-        ["nav.braille"] = "Braille reader",
-        ["nav.image"] = "Image describe",
-        ["nav.tables"] = "Tables",
-        ["nav.export"] = "Export",
-        ["nav.settings"] = "Settings",
-        ["nav.active_doc"] = "Active file",
-        ["nav.active_doc.none"] = "(none) — Ctrl+O",
-        ["nav.status.checking"] = "Checking…",
-        ["nav.status.ready"] = "Engine ready",
-        ["nav.status.degraded"] = "Engine degraded",
-
-        ["menu.file"] = "&File",
-        ["menu.file.open"] = "&Open file…",
-        ["menu.file.exit"] = "E&xit",
-        ["menu.view"] = "&View",
-        ["menu.window"] = "&Window",
-        ["menu.window.close_all"] = "Close &all windows",
-        ["menu.help"] = "&Help",
-        ["menu.help.shortcuts"] = "&Keyboard shortcuts…",
-        ["menu.help.about"] = "&About DotMind",
-
-        ["dashboard.dropzone"] = "Drag a file here or click to open\n(PDF, DOCX, PNG, JPG)",
-        ["dashboard.active_doc_prefix"] = "  ✓  Active file: ",
-        ["dashboard.card.extract.title"] = "Extract text",
-        ["dashboard.card.extract.sub"] = "Read plain text from a PDF or image",
-        ["dashboard.card.convert.title"] = "Convert to Word",
-        ["dashboard.card.convert.sub"] = "Formatted DOCX with headings, tables, images",
-        ["dashboard.card.package.title"] = "Braille book bundle",
-        ["dashboard.card.package.sub"] = "Chapter/section folders, image descriptions, tactile graphics",
-        ["dashboard.card.print.title"] = "Print to embosser",
-        ["dashboard.card.print.sub"] = "Send an existing BRF file to a printer",
-        ["dashboard.recent"] = "Recent files",
-        ["dashboard.col.filename"] = "Filename",
-        ["dashboard.col.size"] = "Size",
-        ["dashboard.col.uploaded"] = "Uploaded",
-        ["dashboard.nofile.title"] = "No file selected",
-        ["dashboard.nofile.body"] = "Open a file first (drop it on the area above or press Ctrl+O).",
-
-        ["processing.title"] = "Processing",
-        ["processing.active_prefix"] = "Active file:  ",
-        ["processing.no_file"] = "No file selected. Open one from the Dashboard or press Ctrl+O.",
-        ["processing.action.extract"] = "📝  Extract text",
-        ["processing.action.extract.sub"] = "Quick plain-text read of PDF/DOCX/image",
-        ["processing.action.convert"] = "📘  Convert to Word",
-        ["processing.action.convert.sub"] = "Formatted DOCX with headings, tables, images (Claude vision)",
-        ["processing.action.package"] = "⠿  Braille book bundle",
-        ["processing.action.package.sub"] = "Chapter/section folders, image descriptions, tactile graphics, braille text",
-        ["processing.status.ready"] = "Ready.",
-        ["processing.status.running.extract"] = "Extracting text…",
-        ["processing.status.running.convert"] = "Converting to Word… (Claude vision)",
-        ["processing.status.running.package"] = "Creating braille book bundle…",
-        ["processing.status.done.extract"] = "Done — {0} pages, {1} chars.",
-        ["processing.status.done.docx"] = "DOCX ready.",
-        ["processing.status.done.package"] = "Braille book bundle ready.",
-        ["processing.error.no_doc"] = "Document not found.",
-        ["processing.error.no_key"] = "Claude API key missing — Settings.",
-        ["processing.error.api"] = "Claude API error.",
-        ["processing.error.generic"] = "An error occurred.",
-        ["processing.error.package_needs_docx.title"] = "Word file required",
-        ["processing.error.package_needs_docx.body"] = "The braille book bundle can only be built from a Word (DOCX) file.\n\nClick «Convert to Word» first, then try again.",
-        ["processing.log.file"] = "File",
-        ["processing.log.step.layout"] = "1/3  Detecting layout…",
-        ["processing.log.step.layout_from_docx"] = "1/3  Reading the previously converted DOCX (no second Claude call)…",
-        ["processing.log.step.proofread"] = "2/3  Proofreading (Claude)…",
-        ["processing.log.step.write"] = "3/3  Writing chapter/section folders, braille, image descriptions, tactile graphics…",
-        ["processing.log.blocks"] = "Blocks: {0}, images: {1}",
-        ["processing.log.issues"] = "Issues: {0}  |  Auto-applied: {1}",
-        ["processing.log.package_done"] = "Bundle created: {0}",
-
-        ["settings.title"] = "Settings",
-        ["settings.tab.general"] = "General",
-        ["settings.tab.ai"] = "AI",
-        ["settings.tab.braille"] = "Braille",
-        ["settings.tab.engines"] = "Engines",
-        ["settings.lang.label"] = "Interface language:",
-        ["settings.lang.note"] = "Restart the app after changing the language.",
-        ["settings.dataDir"] = "Local data folder:",
-        ["settings.openFolder"] = "Open folder",
-        ["settings.offlineMode"] = "Offline mode",
-        ["settings.cloudSync"] = "Cloud sync",
-        ["settings.claudeKey"] = "Claude API key:",
-        ["settings.claudeKey.note"] = "Stored DPAPI-encrypted under %LOCALAPPDATA%\\DotMind. Never leaves this user/machine.",
-        ["settings.modelFast"] = "Fast model (proofreading, simple tasks):",
-        ["settings.modelSmart"] = "Smart model (formulas, scientific):",
-        ["settings.autoProofread"] = "Auto-apply proofread suggestions",
-        ["settings.liblouisDir"] = "Liblouis folder (contains liblouis.dll + tables/):",
-        ["settings.liblouisDir.placeholder"] = "C:\\Program Files\\liblouis  (leave empty for built-in C# engine)",
-        ["settings.browse"] = "Browse…",
-        ["settings.defaultLang"] = "Default braille language:",
-        ["settings.defaultGrade"] = "Default braille grade:",
-        ["settings.engines.col.service"] = "Service",
-        ["settings.engines.col.engine"] = "Engine",
-        ["settings.engines.col.status"] = "Status",
-        ["settings.engines.refresh"] = "Refresh",
-        ["settings.save"] = "Save",
-        ["settings.saved"] = "Settings saved.",
-        ["settings.savefail"] = "Save failed: {0}",
-        ["settings.refreshfail"] = "Refresh failed: {0}",
-        ["settings.status.live"] = "Live",
-        ["settings.status.local"] = "Local",
-
-        ["common.error"] = "Error",
-        ["common.cancel"] = "Cancel",
-        ["common.ok"] = "OK",
-        ["filter.docs"] = "Documents",
-        ["filter.all"] = "All files",
-        ["filter.braille"] = "Braille files",
-        ["dialog.openfile.title"] = "Open file",
-
-        ["export.help"] = "Pick a BRF (or BRL/TXT) file and send it to a braille embosser.",
-        ["export.print_brf"] = "🖨  Print to braille embosser…",
-        ["export.dialog.pick_brf"] = "Select BRF file",
-        ["export.cancelled"] = "Cancelled.",
-        ["export.sent"] = "Sent to {0}",
-        ["export.failed"] = "Printing failed: {0}",
-
-        ["progress.title.upload"]   = "Uploading file",
-        ["progress.title.extract"]  = "Extracting text",
-        ["progress.title.convert"]  = "Converting to Word",
-        ["progress.title.package"]  = "Building braille book bundle",
-        ["progress.step.upload.1"]         = "Copying file",
-        ["progress.step.extract.1.pdf"]    = "Opening file",
-        ["progress.step.extract.1.docx"]   = "Reading text from DOCX",
-        ["progress.step.extract.2"]        = "Extracting text",
-        ["progress.step.convert.1.pdf"]    = "Detecting layout (Claude vision)",
-        ["progress.step.convert.1.docx"]   = "Reading layout from DOCX",
-        ["progress.step.convert.2"]        = "Writing DBT-ready DOCX",
-        ["progress.step.package.1.pdf"]    = "Detecting layout (Claude vision)",
-        ["progress.step.package.1.docx"]   = "Reading layout from DOCX",
-        ["progress.step.package.2"]        = "Proofreading (Claude)",
-        ["progress.step.package.3"]        = "Translating math formulas to braille",
-        ["progress.step.package.4"]        = "Writing DBT-ready DOCX",
-        ["progress.step.package.5"]        = "Writing braille Unicode (.brl)",
-        ["progress.step.package.6"]        = "Writing image descriptions and tables",
-        ["progress.eta"]            = "Time left: {0}",
-        ["progress.step_of"]        = "Step {0} of {1}",
-        ["progress.cancel"]         = "Cancel",
-        ["progress.cancelled"]      = "Operation cancelled.",
-        ["progress.detail.bytes"]   = "{0}",
-        ["progress.detail.image"]   = "Image {0}/{1} — {2}",
-        ["progress.detail.table"]   = "Table {0}/{1} — {2}",
-    };
-
-    // -- Russian -------------------------------------------------------------
-
-    private static readonly Dictionary<string, string> Ru = new()
-    {
-        ["app.title"] = "DotMind — помощник для шрифта Брайля",
-        ["app.subtitle"] = "Превращает книги в шрифт Брайля",
-        ["app.about.title"] = "О DotMind",
-        ["app.about.body"] = "DotMind\nПомощник для шрифта Брайля\n\nЛокальная работа — серверная часть не требуется.",
-
-        ["nav.dashboard"] = "Главная",
-        ["nav.processing"] = "Обработка",
-        ["nav.braille"] = "Чтение Брайля",
-        ["nav.image"] = "Описание изображения",
-        ["nav.tables"] = "Таблицы",
-        ["nav.export"] = "Экспорт",
-        ["nav.settings"] = "Настройки",
-        ["nav.active_doc"] = "Активный файл",
-        ["nav.active_doc.none"] = "(нет) — Ctrl+O",
-        ["nav.status.checking"] = "Проверка…",
-        ["nav.status.ready"] = "Готово",
-        ["nav.status.degraded"] = "Не полностью готово",
-
-        ["menu.file"] = "&Файл",
-        ["menu.file.open"] = "&Открыть файл…",
-        ["menu.file.exit"] = "В&ыход",
-        ["menu.view"] = "&Вид",
-        ["menu.window"] = "&Окно",
-        ["menu.window.close_all"] = "Закрыть &все окна",
-        ["menu.help"] = "&Справка",
-        ["menu.help.shortcuts"] = "&Сочетания клавиш…",
-        ["menu.help.about"] = "&О программе DotMind",
-
-        ["dashboard.dropzone"] = "Перетащите файл сюда или щёлкните\n(PDF, DOCX, PNG, JPG)",
-        ["dashboard.active_doc_prefix"] = "  ✓  Активный файл: ",
-        ["dashboard.card.extract.title"] = "Извлечь текст",
-        ["dashboard.card.extract.sub"] = "Прочитать текст из PDF или изображения",
-        ["dashboard.card.convert.title"] = "Преобразовать в Word",
-        ["dashboard.card.convert.sub"] = "DOCX с заголовками, таблицами и изображениями",
-        ["dashboard.card.package.title"] = "Книга в Брайле",
-        ["dashboard.card.package.sub"] = "Папки глав/разделов, описания, тактильная графика",
-        ["dashboard.card.print.title"] = "Печать на эмбоссер",
-        ["dashboard.card.print.sub"] = "Отправить готовый BRF-файл на принтер",
-        ["dashboard.recent"] = "Недавние файлы",
-        ["dashboard.col.filename"] = "Имя файла",
-        ["dashboard.col.size"] = "Размер",
-        ["dashboard.col.uploaded"] = "Загружено",
-        ["dashboard.nofile.title"] = "Файл не выбран",
-        ["dashboard.nofile.body"] = "Сначала откройте файл (перетащите сверху или Ctrl+O).",
-
-        ["processing.title"] = "Обработка",
-        ["processing.active_prefix"] = "Активный файл:  ",
-        ["processing.no_file"] = "Файл не выбран. Откройте на главной или нажмите Ctrl+O.",
-        ["processing.action.extract"] = "📝  Извлечь текст",
-        ["processing.action.extract.sub"] = "Быстрое чтение текста из PDF/DOCX/изображения",
-        ["processing.action.convert"] = "📘  В Word",
-        ["processing.action.convert.sub"] = "DOCX с заголовками, таблицами и изображениями (Claude)",
-        ["processing.action.package"] = "⠿  Книга в Брайле",
-        ["processing.action.package.sub"] = "Папки глав/разделов, описания изображений, тактильная графика",
-        ["processing.status.ready"] = "Готово.",
-        ["processing.status.running.extract"] = "Извлечение текста…",
-        ["processing.status.running.convert"] = "Преобразование в Word… (Claude)",
-        ["processing.status.running.package"] = "Создание книги в Брайле…",
-        ["processing.status.done.extract"] = "Готово — {0} стр., {1} симв.",
-        ["processing.status.done.docx"] = "DOCX готов.",
-        ["processing.status.done.package"] = "Книга в Брайле готова.",
-        ["processing.error.no_doc"] = "Документ не найден.",
-        ["processing.error.no_key"] = "Не задан ключ Claude API — Настройки.",
-        ["processing.error.api"] = "Ошибка Claude API.",
-        ["processing.error.generic"] = "Произошла ошибка.",
-        ["processing.error.package_needs_docx.title"] = "Требуется файл Word",
-        ["processing.error.package_needs_docx.body"] = "Книга в Брайле создаётся только из файла Word (DOCX).\n\nСначала нажмите «В Word», затем повторите.",
-        ["processing.log.file"] = "Файл",
-        ["processing.log.step.layout"] = "1/3  Определение макета…",
-        ["processing.log.step.layout_from_docx"] = "1/3  Чтение ранее созданного DOCX (повторный вызов Claude не нужен)…",
-        ["processing.log.step.proofread"] = "2/3  Проверка (Claude)…",
-        ["processing.log.step.write"] = "3/3  Запись папок глав/разделов, Брайля, описаний и тактильной графики…",
-        ["processing.log.blocks"] = "Блоков: {0}, изображений: {1}",
-        ["processing.log.issues"] = "Замечаний: {0}  |  Авто-приём: {1}",
-        ["processing.log.package_done"] = "Папка создана: {0}",
-
-        ["settings.title"] = "Настройки",
-        ["settings.tab.general"] = "Общие",
-        ["settings.tab.ai"] = "ИИ",
-        ["settings.tab.braille"] = "Брайль",
-        ["settings.tab.engines"] = "Движки",
-        ["settings.lang.label"] = "Язык интерфейса:",
-        ["settings.lang.note"] = "После смены языка перезапустите приложение.",
-        ["settings.dataDir"] = "Локальная папка данных:",
-        ["settings.openFolder"] = "Открыть папку",
-        ["settings.offlineMode"] = "Автономный режим",
-        ["settings.cloudSync"] = "Синхронизация с облаком",
-        ["settings.claudeKey"] = "Ключ Claude API:",
-        ["settings.claudeKey.note"] = "Хранится зашифрованным (DPAPI) в %LOCALAPPDATA%\\DotMind. Не покидает пользователя/компьютер.",
-        ["settings.modelFast"] = "Быстрая модель (простые задачи):",
-        ["settings.modelSmart"] = "Умная модель (формулы, наука):",
-        ["settings.autoProofread"] = "Автоматически принимать правки",
-        ["settings.liblouisDir"] = "Папка Liblouis (содержит liblouis.dll + tables/):",
-        ["settings.liblouisDir.placeholder"] = "C:\\Program Files\\liblouis  (пусто — встроенный движок)",
-        ["settings.browse"] = "Обзор…",
-        ["settings.defaultLang"] = "Язык Брайля по умолчанию:",
-        ["settings.defaultGrade"] = "Уровень Брайля по умолчанию:",
-        ["settings.engines.col.service"] = "Сервис",
-        ["settings.engines.col.engine"] = "Движок",
-        ["settings.engines.col.status"] = "Статус",
-        ["settings.engines.refresh"] = "Обновить",
-        ["settings.save"] = "Сохранить",
-        ["settings.saved"] = "Настройки сохранены.",
-        ["settings.savefail"] = "Не удалось сохранить: {0}",
-        ["settings.refreshfail"] = "Не удалось обновить: {0}",
-        ["settings.status.live"] = "Активен",
-        ["settings.status.local"] = "Локально",
-
-        ["common.error"] = "Ошибка",
-        ["common.cancel"] = "Отмена",
-        ["common.ok"] = "OK",
-        ["filter.docs"] = "Документы",
-        ["filter.all"] = "Все файлы",
-        ["filter.braille"] = "Файлы Брайля",
-        ["dialog.openfile.title"] = "Открыть файл",
-
-        ["export.help"] = "Выберите BRF (или BRL/TXT) файл и отправьте на эмбоссер Брайля.",
-        ["export.print_brf"] = "🖨  Печать на эмбоссер…",
-        ["export.dialog.pick_brf"] = "Выберите BRF-файл",
-        ["export.cancelled"] = "Отменено.",
-        ["export.sent"] = "Отправлено на {0}",
-        ["export.failed"] = "Печать не удалась: {0}",
-
-        ["progress.title.upload"]   = "Загрузка файла",
-        ["progress.title.extract"]  = "Извлечение текста",
-        ["progress.title.convert"]  = "Преобразование в Word",
-        ["progress.title.package"]  = "Создание книги в Брайле",
-        ["progress.step.upload.1"]         = "Копирование файла",
-        ["progress.step.extract.1.pdf"]    = "Открытие файла",
-        ["progress.step.extract.1.docx"]   = "Чтение текста из DOCX",
-        ["progress.step.extract.2"]        = "Извлечение текста",
-        ["progress.step.convert.1.pdf"]    = "Определение макета (Claude vision)",
-        ["progress.step.convert.1.docx"]   = "Чтение макета из DOCX",
-        ["progress.step.convert.2"]        = "Запись DBT-готового DOCX",
-        ["progress.step.package.1.pdf"]    = "Определение макета (Claude vision)",
-        ["progress.step.package.1.docx"]   = "Чтение макета из DOCX",
-        ["progress.step.package.2"]        = "Проверка (Claude)",
-        ["progress.step.package.3"]        = "Перевод формул в Брайль",
-        ["progress.step.package.4"]        = "Запись DBT-готового DOCX",
-        ["progress.step.package.5"]        = "Запись Брайля Unicode (.brl)",
-        ["progress.step.package.6"]        = "Запись описаний изображений и таблиц",
-        ["progress.eta"]            = "Осталось: {0}",
-        ["progress.step_of"]        = "Шаг {0} из {1}",
-        ["progress.cancel"]         = "Отмена",
-        ["progress.cancelled"]      = "Операция отменена.",
-        ["progress.detail.bytes"]   = "{0}",
-        ["progress.detail.image"]   = "Изображение {0}/{1} — {2}",
-        ["progress.detail.table"]   = "Таблица {0}/{1} — {2}",
-    };
+    private sealed record LanguageEntry(string Display, Dictionary<string, string> Strings);
 }

@@ -1,10 +1,10 @@
-// End-to-end smoke test that runs every Claude-free path through the
-// public LocalEngine API in one shot — the same sequence the UI follows.
+// End-to-end smoke test that runs every AI-free path through the public
+// LocalEngine API in one shot — the same sequence the UI follows.
 //
 // Flow:
 //   upload .txt  → ExtractTextAsync → settings round-trip → secrets vault
 //
-// Claude-backed flows (ExtractLayoutAsync on PDFs, ProofreadAsync,
+// AI-backed flows (ExtractLayoutAsync on PDFs, ProofreadAsync,
 // PackageBookAsync with image descriptions) are not exercised here because
 // they require a live API key. BookPackager itself is covered separately in
 // LayoutPipelineTests against a hand-built LayoutDocument.
@@ -48,14 +48,17 @@ public sealed class EndToEndTests
             Assert.True(settings2.OfflineMode);
 
             // 4) DPAPI secret vault round-trip (uses isolated sandbox, so no
-            // chance of touching the user's real vault)
-            engine.UpdateSecrets(new AppSecrets
+            // chance of touching the user's real vault).
+            var nextSecrets = new AppSecrets { InterfaceLanguage = "ru" };
+            nextSecrets.Providers["anthropic"] = new ProviderSecrets
             {
-                ClaudeApiKey = "sk-ant-test-only",
-                InterfaceLanguage = "ru",
-            });
+                ApiKey = "sk-ant-test-only",
+                ModelFast = "claude-sonnet-4-6",
+                ModelSmart = "claude-opus-4-7",
+            };
+            engine.UpdateSecrets(nextSecrets);
             var roundTripped = engine.GetSecrets();
-            Assert.Equal("sk-ant-test-only", roundTripped.ClaudeApiKey);
+            Assert.Equal("sk-ant-test-only", roundTripped.Providers["anthropic"].ApiKey);
             Assert.Equal("ru", roundTripped.InterfaceLanguage);
         }
         finally

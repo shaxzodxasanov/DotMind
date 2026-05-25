@@ -42,10 +42,15 @@ public sealed class LocalEngine
     private readonly LiblouisService _braille = new();
     private readonly OcrService _ocr = new();
     private readonly SecretStore _secrets;
-    private readonly ClaudeClient _claude;
-    private readonly ClaudeLayoutService _layout;
-    private readonly ClaudeProofreadService _proofread;
-    private readonly ClaudeImageService _imageService;
+    private readonly AiTraceLog _traceLog;
+    private readonly AiUsageMonitor _usageMonitor;
+    private readonly AiClientFactory _aiFactory;
+    private readonly LayoutService _layout;
+    private readonly ProofreadService _proofread;
+    private readonly ImageService _imageService;
+    private readonly TableExtractor _tableExtractor = new();
+    private readonly ImageExtractor _imageExtractor = new();
+    private readonly CodeExtractor _codeExtractor = new();
     private readonly BookPackager _packager = new();
     private readonly DocxReader _docxReader = new();
     private readonly DocxBuilder _docxBuilder = new();
@@ -72,10 +77,12 @@ public sealed class LocalEngine
         Directory.CreateDirectory(_exportsDir);
 
         _secrets = new SecretStore(_dataDir);
-        _claude = new ClaudeClient(_secrets);
-        _layout = new ClaudeLayoutService(_claude);
-        _proofread = new ClaudeProofreadService(_claude);
-        _imageService = new ClaudeImageService(_claude);
+        _traceLog = new AiTraceLog(_dataDir);
+        _usageMonitor = new AiUsageMonitor(_dataDir);
+        _aiFactory = new AiClientFactory(_secrets, _traceLog, _usageMonitor);
+        _layout = new LayoutService(_aiFactory);
+        _proofread = new ProofreadService(_aiFactory);
+        _imageService = new ImageService(_aiFactory);
         _logger = new FileLogger(_dataDir);
         _logger.Info("startup", $"DotMind engine started; data dir = {_dataDir}");
 
@@ -112,9 +119,16 @@ public sealed class LocalEngine
     public Task<HealthResponse?> GetHealthAsync(CancellationToken ct = default)
     {
         var brailleEngine = _braille.IsAvailable ? $"liblouis {_braille.Version}" : "pure-csharp";
-        var aiEngine = _claude.IsConfigured ? "claude-api" : "offline";
+
+        // Health surface shows the Layout route's provider as the primary AI
+        // engine label; per-task providers are visible in the Settings tab.
+        var layoutClient = _aiFactory.For(AiTask.Layout);
+        var aiEngine = layoutClient.IsConfigured
+            ? $"{layoutClient.ProviderId} ({layoutClient.ModelFor(AiTier.Smart)})"
+            : "offline";
+
         var integrations = new HealthIntegrations(
-            new HealthIntegration(aiEngine, _claude.IsConfigured),
+            new HealthIntegration(aiEngine, layoutClient.IsConfigured),
             new HealthIntegration(_ocr.EngineName, _ocr.IsLive),
             new HealthBraille(brailleEngine, true, new[] { "uz-latn", "uz-cyrl", "en-us-g1", "en-us-g2", "math" }));
         var resp = new HealthResponse(
@@ -125,6 +139,12 @@ public sealed class LocalEngine
             Languages: LiblouisService.SupportedLanguages);
         return Task.FromResult<HealthResponse?>(resp);
     }
+
+    // -- AI factory access (settings / health UI) ---------------------------
+
+    public AiClientFactory AiFactory => _aiFactory;
+    public AiTraceLog TraceLog => _traceLog;
+    public AiUsageMonitor UsageMonitor => _usageMonitor;
 
     // -- secrets -------------------------------------------------------------
 
@@ -267,14 +287,18 @@ public sealed class LocalEngine
             "application/pdf" => await CreepingProgress.RunAsync(
                 async innerCt => await _layout.ExtractFromPdfAsync(
                     await File.ReadAllBytesAsync(doc.StoredPath, innerCt),
-                    preExtractedImages: null, innerCt),
+                    preExtractedImages: null,
+                    sourceFileName: doc.Meta.Filename,
+                    ct: innerCt),
                 progress, progressStepIndex, baselineSeconds: 180, ct),
 
             "image/png" or "image/jpeg" or "image/gif" or "image/bmp" or "image/webp"
                 or "image/tiff" => await CreepingProgress.RunAsync(
                     async innerCt => await _layout.ExtractFromImageAsync(
                         await File.ReadAllBytesAsync(doc.StoredPath, innerCt),
-                        doc.Meta.MimeType, innerCt),
+                        doc.Meta.MimeType,
+                        sourceFileName: doc.Meta.Filename,
+                        ct: innerCt),
                     progress, progressStepIndex, baselineSeconds: 45, ct),
 
             _ => throw new InvalidOperationException(
@@ -356,13 +380,70 @@ public sealed class LocalEngine
         var rootDir = Path.Combine(_exportsDir, safeTitle + "_package");
         Directory.CreateDirectory(rootDir);
 
-        var imageService = describeImages && _claude.IsConfigured ? _imageService : null;
+        var imageService = describeImages && _imageService.IsConfigured ? _imageService : null;
         _logger.Info("package", $"Packaging '{bookTitle}' ({layout.Blocks.Count} blocks, {layout.Images.Count} images, describeImages={imageService is not null})");
         var result = await _packager.PackageAsync(
             layout, rootDir, bookTitle, _braille, imageService, language, grade,
             progress, progressBaseStepIndex, ct);
         _logger.Info("package", $"Wrote {result.Images.Count} image bundle(s) under {result.RootDir}");
         return result;
+    }
+
+    // -- standalone extraction (Tezkor ajratish tugmalari) ------------------
+
+    /// <summary>
+    /// Walk every Table block in <paramref name="layout"/> and write one
+    /// .xlsx + _meaning.txt pair per table under
+    /// exports/&lt;bookTitle&gt;_tables/. Returns the directory path.
+    /// </summary>
+    public async Task<string> ExtractTablesAsync(
+        LayoutDocument layout,
+        string bookTitle,
+        IProgress<ProgressReport>? progress = null,
+        int progressStepIndex = 0,
+        CancellationToken ct = default)
+    {
+        var outDir = Path.Combine(_exportsDir, SanitiseFileName(bookTitle) + "_tables");
+        var files = await _tableExtractor.ExtractAsync(layout, outDir, bookTitle, progress, progressStepIndex, ct);
+        _logger.Info("extract", $"Tables: wrote {files.Count} jadval to {outDir}");
+        return outDir;
+    }
+
+    /// <summary>
+    /// Write every image in <paramref name="layout"/>.Images to
+    /// exports/&lt;bookTitle&gt;_images/. When the routed Image provider has
+    /// an API key, each image also gets a _description.txt sidecar.
+    /// </summary>
+    public async Task<string> ExtractImagesAsync(
+        LayoutDocument layout,
+        string bookTitle,
+        bool describe = true,
+        IProgress<ProgressReport>? progress = null,
+        int progressStepIndex = 0,
+        CancellationToken ct = default)
+    {
+        var outDir = Path.Combine(_exportsDir, SanitiseFileName(bookTitle) + "_images");
+        var describer = describe && _imageService.IsConfigured ? _imageService : null;
+        var files = await _imageExtractor.ExtractAsync(layout, outDir, describer, bookTitle, progress, progressStepIndex, ct);
+        _logger.Info("extract", $"Images: wrote {files.Count} rasm to {outDir} (describe={describer is not null})");
+        return outDir;
+    }
+
+    /// <summary>
+    /// Write every Code block in <paramref name="layout"/> to
+    /// exports/&lt;bookTitle&gt;_codes/&lt;name&gt;.&lt;ext&gt;.
+    /// </summary>
+    public async Task<string> ExtractCodesAsync(
+        LayoutDocument layout,
+        string bookTitle,
+        IProgress<ProgressReport>? progress = null,
+        int progressStepIndex = 0,
+        CancellationToken ct = default)
+    {
+        var outDir = Path.Combine(_exportsDir, SanitiseFileName(bookTitle) + "_codes");
+        var files = await _codeExtractor.ExtractAsync(layout, outDir, bookTitle, progress, progressStepIndex, ct);
+        _logger.Info("extract", $"Codes: wrote {files.Count} kod faylini {outDir}");
+        return outDir;
     }
 
     // -- printing ------------------------------------------------------------

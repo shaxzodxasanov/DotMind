@@ -1,7 +1,10 @@
 // Settings page laid out as four tabs:
 //
 //   General  — UI language, local data folder, offline/cloud-sync flags.
-//   AI       — Claude API key, fast/smart model names, auto-proofread.
+//   AI       — per-provider API key + models (Anthropic, Gemini, …), task
+//              routes (Layout / Proofread / Image → which provider), trace
+//              log folder shortcut. Adding a new provider here is a single
+//              entry in SecretStore.KnownProviderIds.
 //   Braille  — Liblouis folder, default language + grade.
 //   Engines  — Read-only health view of OCR / AI / braille engines.
 //
@@ -31,10 +34,11 @@ public sealed class SettingsPage : UserControl
     private readonly CheckBox _offlineCheck;
     private readonly CheckBox _cloudSyncCheck;
 
-    // AI tab
-    private readonly TextBox _claudeKeyBox;
-    private readonly TextBox _modelFastBox;
-    private readonly TextBox _modelSmartBox;
+    // AI tab — one card per known provider, plus task routes + trace folder
+    private readonly Dictionary<string, ProviderControls> _providerControls = new();
+    private readonly ComboBox _layoutRouteCombo;
+    private readonly ComboBox _proofreadRouteCombo;
+    private readonly ComboBox _imageRouteCombo;
     private readonly CheckBox _autoProofreadCheck;
 
     // Braille tab
@@ -45,15 +49,27 @@ public sealed class SettingsPage : UserControl
     // Engines tab
     private readonly ListView _integrationsListView;
 
-    private static readonly (string Code, string Display)[] InterfaceLanguages =
-    [
-        ("uz", "O'zbek"),
-        ("en", "English"),
-        ("ru", "Русский"),
-    ];
+    /// <summary>
+    /// Language combobox options — populated from Strings.Available so a user
+    /// can drop a new .ini into <c>languages/</c> and see it appear without a
+    /// code change.
+    /// </summary>
+    private (string Code, string Display)[] _interfaceLanguages = Array.Empty<(string, string)>();
 
     private static readonly string[] BrailleLanguages =
         ["uz-latn", "uz-cyrl", "en-us-g1", "en-us-g2", "math"];
+
+    /// <summary>One AI provider's UI controls — created on demand for each id.</summary>
+    private sealed class ProviderControls
+    {
+        public required string ProviderId { get; init; }
+        public required TextBox ApiKeyBox { get; init; }
+        public required TextBox FastModelBox { get; init; }
+        public required TextBox SmartModelBox { get; init; }
+        public required TextBox DailyReqLimitBox { get; init; }
+        public required TextBox DailyTokenLimitBox { get; init; }
+        public required Label UsageLabel { get; init; }
+    }
 
     public SettingsPage(LocalEngine api, AppStateService state)
     {
@@ -80,20 +96,21 @@ public sealed class SettingsPage : UserControl
             Font = new Font("Segoe UI", 10f),
         };
 
-        // Build the four tab pages. We instantiate each control field outside
-        // its tab page so the field is always assigned, even when the user
-        // never opens a particular tab.
+        // Build the four tab pages. Field controls are constructed outside
+        // their tab page so they're always assigned even if the user never
+        // opens a tab.
+        _interfaceLanguages = Localization.Strings.Available.ToArray();
         _languageCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200 };
-        foreach (var (_, display) in InterfaceLanguages) _languageCombo.Items.Add(display);
+        foreach (var (_, display) in _interfaceLanguages) _languageCombo.Items.Add(display);
 
         _dataDirBox = new TextBox { ReadOnly = true, BackColor = Color.FromArgb(0xF0, 0xEE, 0xF8) };
         _offlineCheck = new CheckBox { Text = Strings.T("settings.offlineMode"), AutoSize = true };
         _cloudSyncCheck = new CheckBox { Text = Strings.T("settings.cloudSync"), AutoSize = true };
 
-        _claudeKeyBox = new TextBox { UseSystemPasswordChar = true, PlaceholderText = "sk-ant-…" };
-        _modelFastBox = new TextBox { PlaceholderText = "claude-sonnet-4-6" };
-        _modelSmartBox = new TextBox { PlaceholderText = "claude-opus-4-7" };
         _autoProofreadCheck = new CheckBox { Text = Strings.T("settings.autoProofread"), AutoSize = true };
+        _layoutRouteCombo    = NewProviderCombo();
+        _proofreadRouteCombo = NewProviderCombo();
+        _imageRouteCombo     = NewProviderCombo();
 
         _liblouisDirBox = new TextBox { PlaceholderText = Strings.T("settings.liblouisDir.placeholder") };
         _defaultLangCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 160 };
@@ -122,11 +139,6 @@ public sealed class SettingsPage : UserControl
         Controls.Add(tabs);
 
         // -- Footer ---------------------------------------------------------
-        //
-        // TableLayoutPanel keeps the status label on the left and a fixed-width
-        // button column on the right. The earlier Dock=Fill + Dock=Right combo
-        // let the label's Fill claim the whole footer and swallow the Save
-        // button's hit-test region — clicks went to the label instead.
         var footer = new TableLayoutPanel
         {
             Dock = DockStyle.Bottom,
@@ -187,6 +199,13 @@ public sealed class SettingsPage : UserControl
         Load += async (_, _) => await RefreshAsync();
     }
 
+    private static ComboBox NewProviderCombo()
+    {
+        var c = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220 };
+        foreach (var id in SecretStore.KnownProviderIds) c.Items.Add(id);
+        return c;
+    }
+
     // -- Tab builders --------------------------------------------------------
 
     private TabPage BuildGeneralTab()
@@ -242,37 +261,188 @@ public sealed class SettingsPage : UserControl
 
     private TabPage BuildAiTab()
     {
-        var page = new TabPage(Strings.T("settings.tab.ai")) { Padding = new Padding(16), BackColor = Color.White };
+        // The page hosts a vertically scrollable column: a card per known
+        // provider on top, the task-route dropdowns below, then the trace log
+        // shortcut. AutoScroll = true so adding a fourth provider doesn't
+        // break the layout.
+        var page = new TabPage(Strings.T("settings.tab.ai"))
+        {
+            Padding = new Padding(16),
+            BackColor = Color.White,
+            AutoScroll = true,
+        };
+
+        var column = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            FlowDirection = FlowDirection.TopDown,
+            WrapContents = false,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+        };
+
+        // --- Providers section --------------------------------------------
+        column.Controls.Add(SectionLabel(Strings.T("settings.ai.providers")));
+        foreach (var id in SecretStore.KnownProviderIds)
+        {
+            column.Controls.Add(BuildProviderCard(id));
+        }
+
+        // --- Task routes section ------------------------------------------
+        column.Controls.Add(SectionLabel(Strings.T("settings.ai.taskRoutes")));
+        column.Controls.Add(BuildTaskRoutesCard());
+
+        // --- Trace log --------------------------------------------------
+        var traceBtn = new Button
+        {
+            Text = Strings.T("settings.ai.openTraceFolder"),
+            Width = 260,
+            Height = 32,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Color.FromArgb(0x44, 0x44, 0x66),
+            ForeColor = Color.White,
+            Cursor = Cursors.Hand,
+            Margin = new Padding(0, 12, 0, 0),
+        };
+        traceBtn.FlatAppearance.BorderSize = 0;
+        traceBtn.Click += (_, _) =>
+        {
+            try { System.Diagnostics.Process.Start("explorer.exe", _api.TraceLog.TraceDir); }
+            catch { /* ignore */ }
+        };
+        column.Controls.Add(traceBtn);
+
+        column.Controls.Add(new Label
+        {
+            Text = Strings.T("settings.ai.openTraceFolder.note"),
+            Font = new Font("Segoe UI", 8f),
+            ForeColor = Color.FromArgb(0x77, 0x77, 0x99),
+            AutoSize = true,
+            Margin = new Padding(0, 2, 0, 8),
+        });
+
+        // Auto proofread checkbox sits at the bottom — it's an AI-related
+        // preference, just not provider-specific.
+        column.Controls.Add(_autoProofreadCheck);
+
+        page.Controls.Add(column);
+        return page;
+    }
+
+    private GroupBox BuildProviderCard(string providerId)
+    {
+        var card = new GroupBox
+        {
+            Text = Strings.T("settings.provider." + providerId),
+            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+            ForeColor = Color.FromArgb(0x33, 0x33, 0x55),
+            Width = 720,
+            Padding = new Padding(12, 16, 12, 12),
+            Margin = new Padding(0, 4, 0, 8),
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+        };
+
+        var apiKeyBox    = new TextBox { UseSystemPasswordChar = true, Width = 460, PlaceholderText = "API key" };
+        var (defaultFast, defaultSmart) = SecretStore.DefaultModelsFor(providerId);
+        var fastModelBox  = new TextBox { Width = 460, PlaceholderText = defaultFast };
+        var smartModelBox = new TextBox { Width = 460, PlaceholderText = defaultSmart };
+        var dailyReqLimitBox = new TextBox { Width = 220, PlaceholderText = "—" };
+        var dailyTokenLimitBox = new TextBox { Width = 220, PlaceholderText = "—" };
+        var usageLabel = new Label
+        {
+            Text = "",
+            Font = new Font("Segoe UI", 9f, FontStyle.Italic),
+            ForeColor = Color.FromArgb(0x44, 0x44, 0x66),
+            AutoSize = true,
+        };
+
+        _providerControls[providerId] = new ProviderControls
+        {
+            ProviderId = providerId,
+            ApiKeyBox = apiKeyBox,
+            FastModelBox = fastModelBox,
+            SmartModelBox = smartModelBox,
+            DailyReqLimitBox = dailyReqLimitBox,
+            DailyTokenLimitBox = dailyTokenLimitBox,
+            UsageLabel = usageLabel,
+        };
+
         var stack = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             ColumnCount = 2,
-            RowCount = 6,
+            RowCount = 4,
             AutoSize = true,
         };
-        stack.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 220));
+        stack.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 200));
         stack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
-        AddRow(stack, Strings.T("settings.claudeKey"), _claudeKeyBox);
-        stack.Controls.Add(new Label
+        AddRow(stack, Strings.T("settings.provider.apiKey"), apiKeyBox);
+        AddRow(stack, Strings.T("settings.provider.modelFast"), fastModelBox);
+        AddRow(stack, Strings.T("settings.provider.modelSmart"), smartModelBox);
+        AddRow(stack, Strings.T("settings.provider.dailyReqLimit"), dailyReqLimitBox);
+        AddRow(stack, Strings.T("settings.provider.dailyTokenLimit"), dailyTokenLimitBox);
+        AddRow(stack, "", usageLabel);
+
+        var note = new Label
         {
-            Text = Strings.T("settings.claudeKey.note"),
+            Text = Strings.T("settings.provider." + providerId + ".note"),
             Font = new Font("Segoe UI", 8f),
             ForeColor = Color.FromArgb(0x77, 0x77, 0x99),
             AutoSize = true,
-            Anchor = AnchorStyles.Left,
-            MaximumSize = new Size(700, 0),
-        }, 1, stack.RowCount - 1);
-        AddSpacer(stack);
+            MaximumSize = new Size(680, 0),
+            Margin = new Padding(0, 6, 0, 0),
+        };
+        stack.Controls.Add(note, 1, stack.RowCount);
+        stack.RowCount++;
+        stack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-        AddRow(stack, Strings.T("settings.modelFast"), _modelFastBox);
-        AddRow(stack, Strings.T("settings.modelSmart"), _modelSmartBox);
-        AddSpacer(stack);
-        AddRow(stack, "", _autoProofreadCheck);
-
-        page.Controls.Add(stack);
-        return page;
+        card.Controls.Add(stack);
+        card.Height = stack.PreferredSize.Height + 40;
+        return card;
     }
+
+    private GroupBox BuildTaskRoutesCard()
+    {
+        var card = new GroupBox
+        {
+            Text = Strings.T("settings.ai.taskRoutes.title"),
+            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+            ForeColor = Color.FromArgb(0x33, 0x33, 0x55),
+            Width = 720,
+            Padding = new Padding(12, 16, 12, 12),
+            Margin = new Padding(0, 4, 0, 8),
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+        };
+
+        var stack = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 2,
+            RowCount = 3,
+            AutoSize = true,
+        };
+        stack.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 200));
+        stack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+
+        AddRow(stack, Strings.T("settings.taskRoute.layout"),    _layoutRouteCombo);
+        AddRow(stack, Strings.T("settings.taskRoute.proofread"), _proofreadRouteCombo);
+        AddRow(stack, Strings.T("settings.taskRoute.image"),     _imageRouteCombo);
+
+        card.Controls.Add(stack);
+        return card;
+    }
+
+    private static Label SectionLabel(string text) => new()
+    {
+        Text = text,
+        Font = new Font("Segoe UI", 11f, FontStyle.Bold),
+        ForeColor = Color.FromArgb(0x0E, 0x0B, 0x1F),
+        AutoSize = true,
+        Margin = new Padding(0, 12, 0, 6),
+    };
 
     private TabPage BuildBrailleTab()
     {
@@ -406,13 +576,34 @@ public sealed class SettingsPage : UserControl
             }
 
             var secrets = _api.GetSecrets();
-            _claudeKeyBox.Text = secrets.ClaudeApiKey ?? "";
-            _modelFastBox.Text = secrets.ClaudeModelFast;
-            _modelSmartBox.Text = secrets.ClaudeModelSmart;
+            var usageToday = _api.UsageMonitor.ProviderUsageToday;
+            foreach (var (providerId, controls) in _providerControls)
+            {
+                var p = secrets.GetOrAddProvider(providerId);
+                controls.ApiKeyBox.Text   = p.ApiKey ?? "";
+                controls.FastModelBox.Text  = p.ModelFast;
+                controls.SmartModelBox.Text = p.ModelSmart;
+                controls.DailyReqLimitBox.Text   = p.DailyRequestLimit?.ToString() ?? "";
+                controls.DailyTokenLimitBox.Text = p.DailyTokenLimit?.ToString() ?? "";
+                usageToday.TryGetValue(providerId, out var u);
+                u ??= new ProviderUsage();
+                controls.UsageLabel.Text = string.Format(
+                    Strings.T("settings.provider.usageToday"),
+                    u.Requests, u.InputTokens);
+            }
+
+            _layoutRouteCombo.SelectedItem    = secrets.TaskRoutes.Layout;
+            _proofreadRouteCombo.SelectedItem = secrets.TaskRoutes.Proofread;
+            _imageRouteCombo.SelectedItem     = secrets.TaskRoutes.Image;
+            // Fallback to first known provider if the saved route is unknown.
+            if (_layoutRouteCombo.SelectedIndex    < 0 && _layoutRouteCombo.Items.Count > 0)    _layoutRouteCombo.SelectedIndex = 0;
+            if (_proofreadRouteCombo.SelectedIndex < 0 && _proofreadRouteCombo.Items.Count > 0) _proofreadRouteCombo.SelectedIndex = 0;
+            if (_imageRouteCombo.SelectedIndex     < 0 && _imageRouteCombo.Items.Count > 0)     _imageRouteCombo.SelectedIndex = 0;
+
             _liblouisDirBox.Text = secrets.LiblouisDir ?? "";
             _autoProofreadCheck.Checked = secrets.AutoProofread;
 
-            var langCodeIdx = Array.FindIndex(InterfaceLanguages, t => t.Code == secrets.InterfaceLanguage);
+            var langCodeIdx = Array.FindIndex(_interfaceLanguages, t => t.Code == secrets.InterfaceLanguage);
             _languageCombo.SelectedIndex = langCodeIdx >= 0 ? langCodeIdx : 0;
 
             SetStatus($"DotMind {health.Version} ({health.Env})", Color.FromArgb(0x22, 0xC5, 0x5E));
@@ -435,18 +626,36 @@ public sealed class SettingsPage : UserControl
 
             var previousLang = _api.GetSecrets().InterfaceLanguage;
             var chosenLang = _languageCombo.SelectedIndex >= 0
-                ? InterfaceLanguages[_languageCombo.SelectedIndex].Code
+                ? _interfaceLanguages[_languageCombo.SelectedIndex].Code
                 : previousLang;
 
-            _api.UpdateSecrets(new AppSecrets
+            // Build the new AppSecrets from the per-provider controls + routes.
+            var next = new AppSecrets
             {
-                ClaudeApiKey = string.IsNullOrWhiteSpace(_claudeKeyBox.Text) ? null : _claudeKeyBox.Text.Trim(),
                 LiblouisDir = string.IsNullOrWhiteSpace(_liblouisDirBox.Text) ? null : _liblouisDirBox.Text.Trim(),
-                ClaudeModelFast = string.IsNullOrWhiteSpace(_modelFastBox.Text) ? "claude-sonnet-4-6" : _modelFastBox.Text.Trim(),
-                ClaudeModelSmart = string.IsNullOrWhiteSpace(_modelSmartBox.Text) ? "claude-opus-4-7" : _modelSmartBox.Text.Trim(),
                 AutoProofread = _autoProofreadCheck.Checked,
                 InterfaceLanguage = chosenLang,
-            });
+                TaskRoutes = new TaskRoutes
+                {
+                    Layout    = _layoutRouteCombo.SelectedItem as string    ?? "anthropic",
+                    Proofread = _proofreadRouteCombo.SelectedItem as string ?? "anthropic",
+                    Image     = _imageRouteCombo.SelectedItem as string     ?? "anthropic",
+                },
+            };
+            foreach (var (providerId, controls) in _providerControls)
+            {
+                var (defaultFast, defaultSmart) = SecretStore.DefaultModelsFor(providerId);
+                next.Providers[providerId] = new ProviderSecrets
+                {
+                    ApiKey = string.IsNullOrWhiteSpace(controls.ApiKeyBox.Text) ? null : controls.ApiKeyBox.Text.Trim(),
+                    ModelFast  = string.IsNullOrWhiteSpace(controls.FastModelBox.Text)  ? defaultFast  : controls.FastModelBox.Text.Trim(),
+                    ModelSmart = string.IsNullOrWhiteSpace(controls.SmartModelBox.Text) ? defaultSmart : controls.SmartModelBox.Text.Trim(),
+                    DailyRequestLimit = ParseNullableInt(controls.DailyReqLimitBox.Text),
+                    DailyTokenLimit   = ParseNullableInt(controls.DailyTokenLimitBox.Text),
+                };
+            }
+
+            _api.UpdateSecrets(next);
 
             SetStatus(Strings.T("settings.saved"), Color.FromArgb(0x22, 0xC5, 0x5E));
 
@@ -476,5 +685,11 @@ public sealed class SettingsPage : UserControl
     {
         _statusLabel.Text = text;
         _statusLabel.ForeColor = color;
+    }
+
+    private static int? ParseNullableInt(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        return int.TryParse(text.Trim(), out var n) && n > 0 ? n : null;
     }
 }

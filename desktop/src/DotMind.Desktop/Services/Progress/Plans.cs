@@ -13,6 +13,9 @@ public enum ProgressAction
     Extract,
     Convert,
     Package,
+    QuickTables,
+    QuickImages,
+    QuickCodes,
 }
 
 public static class Plans
@@ -30,10 +33,13 @@ public static class Plans
     public static ProgressPlan For(ProgressAction action, string? mimeType = null, int imageCount = 0)
         => action switch
         {
-            ProgressAction.Upload  => Upload(),
-            ProgressAction.Extract => Extract(IsDocx(mimeType)),
-            ProgressAction.Convert => Convert(IsDocx(mimeType)),
-            ProgressAction.Package => Package(IsDocx(mimeType), imageCount),
+            ProgressAction.Upload      => Upload(),
+            ProgressAction.Extract     => Extract(IsDocx(mimeType)),
+            ProgressAction.Convert     => Convert(IsDocx(mimeType)),
+            ProgressAction.Package     => Package(IsDocx(mimeType), imageCount),
+            ProgressAction.QuickTables => Quick("progress.title.quickTables", "progress.step.quick.write.tables", IsDocx(mimeType)),
+            ProgressAction.QuickImages => Quick("progress.title.quickImages", "progress.step.quick.write.images", IsDocx(mimeType)),
+            ProgressAction.QuickCodes  => Quick("progress.title.quickCodes",  "progress.step.quick.write.codes",  IsDocx(mimeType)),
             _ => throw new ArgumentOutOfRangeException(nameof(action)),
         };
 
@@ -68,6 +74,15 @@ public static class Plans
             // re-calibrates from observed elapsed time anyway.
             new ProgressStep("progress.step.convert.1.pdf", 180.0),
             new ProgressStep("progress.step.convert.2",      3.0),
+        });
+
+    private static ProgressPlan Quick(string titleKey, string writeStepKey, bool docx) =>
+        new(titleKey, new[]
+        {
+            docx
+                ? new ProgressStep("progress.step.quick.layout.docx", 2.0)
+                : new ProgressStep("progress.step.quick.layout.pdf", 180.0),
+            new ProgressStep(writeStepKey, 5.0),
         });
 
     private static ProgressPlan Package(bool docx, int imageCount)

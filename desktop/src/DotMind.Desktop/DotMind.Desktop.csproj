@@ -30,4 +30,17 @@
       <Link>braille-tables\%(Filename)%(Extension)</Link>
     </None>
   </ItemGroup>
+
+  <!--
+    Translation files. Strings.Load() at startup scans <output>/languages/ and
+    fails fast if the folder is empty, so the .ini files must travel with the
+    build. Dropping a new file here is enough to surface a new language in
+    Settings → Umumiy → "Interfeys tili" the next time the app starts.
+  -->
+  <ItemGroup>
+    <None Update="Localization\Languages\*.ini">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Link>languages\%(Filename)%(Extension)</Link>
+    </None>
+  </ItemGroup>
 </Project>

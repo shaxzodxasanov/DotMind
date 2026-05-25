@@ -1,29 +1,31 @@
-// PDF / image → structured LayoutDocument via Claude vision.
+// PDF / image → structured LayoutDocument via AI vision.
 //
-// We send the file as a single `document` block (PDFs) or `image` block (single
-// images) and instruct Claude to return a JSON layout that maps cleanly onto
-// LayoutDocument. The schema lives in the system prompt below — keep it tight,
-// otherwise the model invents fields and the parser drifts.
+// The active provider for the Layout task (see Settings → AI → Vazifa
+// marshrutlash) handles the request. We send the file as a single PDF block
+// (or Image block) plus a short user prompt, with a strict JSON schema in the
+// system prompt — keep it tight, otherwise the model invents fields and the
+// parser drifts.
 //
-// Images embedded inside the PDF cannot come back through Claude (the API
+// Images embedded inside the PDF cannot come back through the model (the API
 // returns text, not the source bytes), so for now the layout records ImageRefs
 // only — actual image extraction is done by a separate PDF pass before this
-// service runs. That pass lives in PdfImageExtractor (see #4).
+// service runs.
 
-using System.Text;
 using System.Text.Json;
 using DotMind.Core;
 
 namespace DotMind.Desktop.Engine.Cloud;
 
-public sealed class ClaudeLayoutService
+public sealed class LayoutService
 {
     // The full prompt is documented in PdfPromt.md. The short version: produce
     // a DBT-ready (Duxbury Braille Translator) document, not a visual PDF
     // recreation. Reading order matters; visual layout does not. Tables are
     // semantic; images are catalogued with their original names from the PDF;
     // footnotes are preserved as a distinct block type so DocxBuilder can
-    // emit native Word footnotes rather than inline text.
+    // emit native Word footnotes rather than inline text. Code blocks
+    // (HTML / JavaScript / Python / CSS / SQL / shell) are kept verbatim so
+    // they can later be split into standalone source files.
     private const string SystemPrompt = """
         You are a document layout analyser preparing a textbook for
         DBT (Duxbury Braille Translator). The output must be braille-ready,
@@ -39,7 +41,7 @@ public sealed class ClaudeLayoutService
             {
               "type": "paragraph" | "h1" | "h2" | "h3" | "bullet" | "numbered"
                       | "table" | "image" | "formula" | "caption" | "footnote"
-                      | "page_break",
+                      | "code" | "page_break",
               "page": integer (1-based),
               "spans": [ { "text": string, "bold": bool, "italic": bool, "underline": bool } ],
               "table_rows": [[[ {span} ]]],           // tables only
@@ -48,6 +50,8 @@ public sealed class ClaudeLayoutService
               "latex": string | null,                 // formulas only — keep terse, used for math braille
               "image_ref": string | null,             // image blocks — id like "p3_fig1"
               "image_original_name": string | null,   // e.g. "1.06-rasm Grafik interfeys"
+              "code_lang": "html" | "javascript" | "python" | "css" | "sql" | "shell" | null,
+              "code_file": string | null,             // optional source file name, e.g. "index.html"
               "chapter_number": integer | null,       // 1-based chapter
               "chapter_title": string | null,         // e.g. "Kompyuter tizimlari"
               "section_number": integer | null,
@@ -69,35 +73,41 @@ public sealed class ClaudeLayoutService
           "<chapter>.<figure>-rasm".
         - Formulas: keep `latex` minimal and unambiguous (the host app converts
           it to Russian-braille via liblouis ru-math.ctb).
+        - Code blocks: use `"type": "code"` for HTML, JavaScript, Python, CSS,
+          SQL, or shell snippets. Put the raw source in a single span; do not
+          re-indent or re-wrap. Set `code_lang` and, if the textbook names a
+          source file, `code_file`.
         - Carry the latest chapter/section number/title forward onto each block.
         - Output ONLY the JSON object. No markdown fences, no commentary.
         """;
 
-    private readonly ClaudeClient _client;
+    private readonly AiClientFactory _factory;
 
-    public ClaudeLayoutService(ClaudeClient client)
+    public LayoutService(AiClientFactory factory)
     {
-        _client = client;
+        _factory = factory;
     }
 
     /// <summary>
-    /// Convert a PDF byte stream to a structured layout. The Smart tier (Opus)
-    /// is used by default because layout extraction quality matters more than
+    /// Convert a PDF byte stream to a structured layout. The Smart tier is
+    /// used by default because layout extraction quality matters more than
     /// per-call cost — a misread heading cascades through the whole pipeline.
     /// </summary>
     public async Task<LayoutDocument> ExtractFromPdfAsync(
         byte[] pdfBytes,
         IReadOnlyList<ExtractedImage>? preExtractedImages = null,
+        string? sourceFileName = null,
         CancellationToken ct = default)
     {
-        var blocks = new[]
+        var client = _factory.For(AiTask.Layout);
+        EnsureCapability(client, AiCapabilities.Pdf, "PDF tahlili");
+        var content = new[]
         {
-            ClaudeClient.Pdf(pdfBytes),
-            ClaudeClient.Text("Analyse this document and return the JSON layout described in the system prompt."),
+            AiContent.ForPdf(pdfBytes, sourceFileName),
+            AiContent.ForText("Analyse this document and return the JSON layout described in the system prompt."),
         };
-
-        var json = await _client.CompleteAsync(blocks, ClaudeTier.Smart, SystemPrompt, maxTokens: 32000, ct);
-        return ParseLayout(json, preExtractedImages ?? Array.Empty<ExtractedImage>(), "claude-vision");
+        var json = await client.CompleteAsync(content, AiTier.Smart, SystemPrompt, maxTokens: 32000, ct);
+        return ParseLayout(json, preExtractedImages ?? Array.Empty<ExtractedImage>(), $"{client.ProviderId}-vision");
     }
 
     /// <summary>
@@ -106,16 +116,26 @@ public sealed class ClaudeLayoutService
     /// as a standalone image.
     /// </summary>
     public async Task<LayoutDocument> ExtractFromImageAsync(
-        byte[] imageBytes, string mediaType, CancellationToken ct = default)
+        byte[] imageBytes, string mediaType, string? sourceFileName = null, CancellationToken ct = default)
     {
-        var blocks = new[]
+        var client = _factory.For(AiTask.Layout);
+        EnsureCapability(client, AiCapabilities.Image, "Rasm tahlili");
+        var content = new[]
         {
-            ClaudeClient.Image(imageBytes, mediaType),
-            ClaudeClient.Text("Analyse this scanned page and return the JSON layout described in the system prompt."),
+            AiContent.ForImage(imageBytes, mediaType, sourceFileName),
+            AiContent.ForText("Analyse this scanned page and return the JSON layout described in the system prompt."),
         };
+        var json = await client.CompleteAsync(content, AiTier.Smart, SystemPrompt, maxTokens: 16000, ct);
+        return ParseLayout(json, Array.Empty<ExtractedImage>(), $"{client.ProviderId}-vision");
+    }
 
-        var json = await _client.CompleteAsync(blocks, ClaudeTier.Smart, SystemPrompt, maxTokens: 16000, ct);
-        return ParseLayout(json, Array.Empty<ExtractedImage>(), "claude-vision");
+    private static void EnsureCapability(IAiClient client, AiCapabilities required, string taskLabel)
+    {
+        if ((client.Capabilities & required) == required) return;
+        throw new AiApiException(
+            client.ProviderId, 0,
+            $"{client.DisplayName} '{taskLabel}' vazifasi uchun {required} qobiliyatini qo'llab-quvvatlamaydi. " +
+            $"Sozlamalardan boshqa provayderga marshrutlang.");
     }
 
     // -- Parsing -------------------------------------------------------------
@@ -123,7 +143,7 @@ public sealed class ClaudeLayoutService
     private static LayoutDocument ParseLayout(
         string raw, IReadOnlyList<ExtractedImage> images, string extractedBy)
     {
-        // Claude sometimes wraps the JSON in ```json fences despite instructions.
+        // Models sometimes wrap the JSON in ```json fences despite instructions.
         var trimmed = StripCodeFence(raw.Trim());
 
         using var doc = JsonDocument.Parse(trimmed);
@@ -166,7 +186,9 @@ public sealed class ClaudeLayoutService
             Page: page,
             ChapterNumber: GetNullableInt(el, "chapter_number"),
             SectionNumber: GetNullableInt(el, "section_number"),
-            FigureNumber: GetNullableInt(el, "figure_number"));
+            FigureNumber: GetNullableInt(el, "figure_number"),
+            CodeLang: GetString(el, "code_lang"),
+            CodeFile: GetString(el, "code_file"));
     }
 
     private static IReadOnlyList<TextSpan> ParseSpans(JsonElement parent)
@@ -220,6 +242,7 @@ public sealed class ClaudeLayoutService
         "formula" or "equation" => BlockType.Formula,
         "caption" => BlockType.Caption,
         "footnote" or "snoska" => BlockType.Footnote,
+        "code" or "source" => BlockType.Code,
         "page_break" or "pagebreak" => BlockType.PageBreak,
         _ => BlockType.Paragraph,
     };
