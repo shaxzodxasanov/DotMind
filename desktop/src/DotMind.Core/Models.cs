@@ -42,9 +42,7 @@ public sealed record UserSettingsRead(
     string ContrastMode,
     double FontScale,
     string DefaultLanguage,
-    int DefaultGrade,
-    bool OfflineMode,
-    bool CloudSync);
+    int DefaultGrade);
 
 public sealed record UserSettingsUpdate(
     double? VoiceSpeed = null,
@@ -52,9 +50,7 @@ public sealed record UserSettingsUpdate(
     string? ContrastMode = null,
     double? FontScale = null,
     string? DefaultLanguage = null,
-    int? DefaultGrade = null,
-    bool? OfflineMode = null,
-    bool? CloudSync = null);
+    int? DefaultGrade = null);
 
 // -- Layout extraction (etap 2) ------------------------------------------
 //

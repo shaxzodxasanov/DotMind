@@ -19,6 +19,7 @@
 
 using System.Text;
 using DotMind.Core;
+using DotMind.Desktop.Engine.Cloud;
 using DotMind.Desktop.Services.Progress;
 
 namespace DotMind.Desktop.Engine;
@@ -34,6 +35,7 @@ public sealed class CodeExtractor
         LayoutDocument layout,
         string outDir,
         string? bookTitle = null,
+        CodeService? codeService = null,
         IProgress<ProgressReport>? progress = null,
         int progressStepIndex = 0,
         CancellationToken ct = default)
@@ -68,15 +70,32 @@ public sealed class CodeExtractor
 
             var blockIndex = blocksList.IndexOf(block);
             var topic = LayoutContext.FindNearestHeading(blocksList, blockIndex);
-            var header = LayoutContext.BuildSourceHeader(
+            var headerBase = LayoutContext.BuildSourceHeader(
                 bookTitle ?? layout.Title,
                 block.ChapterNumber,
                 block.ChapterTitle,
                 topic,
                 block.Page);
 
-            var path = Path.Combine(outDir, baseName);
             var body = string.Concat(block.Spans.Select(s => s.Text));
+
+            // Ixtiyoriy AI izohchi — kod nima qilishini metadata header'i ostida
+            // yozadi. Tilning komment sintaksisida o'raladi (ComposeFile).
+            CodeExplanation? aiExplanation = null;
+            if (codeService is not null)
+            {
+                try
+                {
+                    aiExplanation = await codeService.ExplainAsync(
+                        body, block.CodeLang, bookTitle ?? layout.Title,
+                        block.ChapterTitle, topic, ct);
+                }
+                catch (OperationCanceledException) { throw; }
+                catch { /* AI fail — metadata baribir yoziladi */ }
+            }
+
+            var header = AppendAiExplanation(headerBase, aiExplanation);
+            var path = Path.Combine(outDir, baseName);
             var content = ComposeFile(block.CodeLang, header, body);
             await File.WriteAllTextAsync(path, content, new UTF8Encoding(false), ct);
 
@@ -85,6 +104,24 @@ public sealed class CodeExtractor
 
         progress?.Report(new ProgressReport(progressStepIndex, 1));
         return result;
+    }
+
+    /// <summary>
+    /// AI'dan kelgan tushuntirishni metadata header'iga qo'shadi. Header bo'sh
+    /// bo'lsa va AI yo'q bo'lsa, bo'sh string qaytaradi (ComposeFile keyin uni
+    /// shunchaki kodning o'zi sifatida qoldiradi).
+    /// </summary>
+    private static string AppendAiExplanation(string baseHeader, CodeExplanation? ai)
+    {
+        if (ai is null || string.IsNullOrWhiteSpace(ai.Summary)) return baseHeader;
+        var sb = new StringBuilder(baseHeader);
+        if (baseHeader.Length > 0) sb.Append('\n');
+        sb.Append('\n').Append("Izoh: ").Append(ai.Summary);
+        if (ai.KeyConcepts.Count > 0)
+        {
+            sb.Append('\n').Append("Kalit tushunchalar: ").Append(string.Join(", ", ai.KeyConcepts));
+        }
+        return sb.ToString();
     }
 
     /// <summary>

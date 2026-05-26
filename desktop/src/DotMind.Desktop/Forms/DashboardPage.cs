@@ -24,6 +24,7 @@ public sealed class DashboardPage : UserControl
     private readonly ProgressPanel _uploadProgress;
 
     private Action<Type>? _navigate;
+    private readonly ListView _recentList;
 
     public DashboardPage(LocalEngine api, AppStateService state)
     {
@@ -148,8 +149,98 @@ public sealed class DashboardPage : UserControl
             typeof(ExportPage));
         Controls.Add(cardsPanel);
 
-        Load += (_, _) => UpdateActiveDoc();
-        _state.StateChanged += UpdateActiveDoc;
+        // -- So'nggi hujjatlar ro'yxati --------------------------------------
+        // Eng yangidan eskigacha 10 ta. Bosilganda hujjat faollashtirib
+        // OcrProcessingPage'ga o'tadi. State.json'da hammasi saqlangan, qayta
+        // ishga tushirgandan keyin ham ko'rinadi.
+        var recentHeader = new Label
+        {
+            Text = Strings.T("dashboard.recent.title"),
+            Font = new Font("Segoe UI", 11f, FontStyle.Bold),
+            ForeColor = Color.FromArgb(0x0E, 0x0B, 0x1F),
+            Dock = DockStyle.Top,
+            Height = 28,
+            Padding = new Padding(0, 4, 0, 4),
+        };
+        Controls.Add(recentHeader);
+
+        _recentList = new ListView
+        {
+            Dock = DockStyle.Top,
+            Height = 220,
+            View = View.Details,
+            FullRowSelect = true,
+            GridLines = false,
+            HeaderStyle = ColumnHeaderStyle.Nonclickable,
+            Font = new Font("Segoe UI", 9.5f),
+            BorderStyle = BorderStyle.FixedSingle,
+            BackColor = Color.White,
+        };
+        _recentList.Columns.Add(Strings.T("dashboard.recent.col.filename"), 320);
+        _recentList.Columns.Add(Strings.T("dashboard.recent.col.type"),      120);
+        _recentList.Columns.Add(Strings.T("dashboard.recent.col.size"),      100);
+        _recentList.Columns.Add(Strings.T("dashboard.recent.col.uploaded"),  180);
+        _recentList.DoubleClick += OnRecentDoubleClick;
+        _recentList.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Enter) OnRecentDoubleClick(this, EventArgs.Empty);
+        };
+        Controls.Add(_recentList);
+
+        Load += async (_, _) => { UpdateActiveDoc(); await RefreshRecentAsync(); };
+        _state.StateChanged += async () => { UpdateActiveDoc(); await RefreshRecentAsync(); };
+    }
+
+    private void OnRecentDoubleClick(object? sender, EventArgs e)
+    {
+        if (_recentList.SelectedItems.Count == 0) return;
+        var item = _recentList.SelectedItems[0];
+        if (item.Tag is not DocumentRead doc) return;
+        _state.SetActiveDocument(doc);
+        _navigate?.Invoke(typeof(OcrProcessingPage));
+    }
+
+    private async Task RefreshRecentAsync()
+    {
+        try
+        {
+            var docs = await _api.ListDocumentsAsync();
+            _recentList.BeginUpdate();
+            _recentList.Items.Clear();
+            foreach (var doc in docs.Take(10))
+            {
+                var li = new ListViewItem(new[]
+                {
+                    doc.Filename,
+                    PrettyMimeType(doc.MimeType),
+                    PrettySize(doc.SizeBytes),
+                    doc.UploadedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm"),
+                })
+                {
+                    Tag = doc,
+                };
+                _recentList.Items.Add(li);
+            }
+            _recentList.EndUpdate();
+        }
+        catch { /* ro'yxat — best effort, xato bo'lsa bo'sh */ }
+    }
+
+    private static string PrettyMimeType(string mime) => mime switch
+    {
+        "application/pdf" => "PDF",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => "DOCX",
+        _ when mime.StartsWith("image/") => mime[6..].ToUpperInvariant(),
+        _ when mime.StartsWith("text/")  => "TXT",
+        _ => mime,
+    };
+
+    private static string PrettySize(long bytes)
+    {
+        if (bytes < 1024) return $"{bytes} B";
+        if (bytes < 1024 * 1024) return $"{bytes / 1024.0:0.#} KB";
+        if (bytes < 1024L * 1024 * 1024) return $"{bytes / (1024.0 * 1024):0.##} MB";
+        return $"{bytes / (1024.0 * 1024 * 1024):0.##} GB";
     }
 
     /// <summary>Wire navigation from ShellForm so the cards can switch pages.</summary>
@@ -274,6 +365,7 @@ public sealed class DashboardPage : UserControl
                 resp.Id, resp.Filename, resp.MimeType, resp.SizeBytes,
                 null, null, DateTime.UtcNow));
             _uploadProgress.Finish(true, null);
+            await RefreshRecentAsync();
             // Hide the panel after a short delay so the user notices the
             // completion tick, then it gets out of the way of the file list.
             _ = HideProgressSoonAsync();

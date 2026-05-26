@@ -45,6 +45,14 @@ public sealed class OcrProcessingPage : UserControl
     private readonly TextBox _aiSmartModelBox;
     private bool _aiBarSuppressEvents;
 
+    /// <summary>
+    /// Har tugma uchun taxminiy token soni ko'rsatiladigan label'lar.
+    /// Kalit — tugmaning nomi ("extract", "convert", "package", "tables",
+    /// "images", "codes", "brailleDocx"). Hujjat tanlanganda
+    /// <see cref="RefreshEstimatesAsync"/> ularni yangilaydi.
+    /// </summary>
+    private readonly Dictionary<string, Label> _estimateLabels = new();
+
     public OcrProcessingPage(LocalEngine api, AppStateService state)
     {
         _api = api;
@@ -97,19 +105,22 @@ public sealed class OcrProcessingPage : UserControl
         var extractBtn = MakeActionButton(
             Strings.T("processing.action.extract"),
             Strings.T("processing.action.extract.sub"),
-            Color.FromArgb(0x5B, 0xB8, 0xF5));
+            Color.FromArgb(0x5B, 0xB8, 0xF5),
+            estimateKey: "extract");
         extractBtn.Click += async (_, _) => await ExtractOnlyAsync();
 
         var convertBtn = MakeActionButton(
             Strings.T("processing.action.convert"),
             Strings.T("processing.action.convert.sub"),
-            Color.FromArgb(0x22, 0xC5, 0x5E));
+            Color.FromArgb(0x22, 0xC5, 0x5E),
+            estimateKey: "convert");
         convertBtn.Click += async (_, _) => await ConvertToDocxAsync();
 
         var packageBtn = MakeActionButton(
             Strings.T("processing.action.package"),
             Strings.T("processing.action.package.sub"),
-            Color.FromArgb(0x8B, 0x5C, 0xF6));
+            Color.FromArgb(0x8B, 0x5C, 0xF6),
+            estimateKey: "package");
         packageBtn.Click += async (_, _) => await PackageBookAsync();
 
         actions.Controls.AddRange([extractBtn, convertBtn, packageBtn]);
@@ -139,23 +150,34 @@ public sealed class OcrProcessingPage : UserControl
 
         var tablesBtn = MakeQuickButton(
             Strings.T("processing.quick.tables"),
-            Color.FromArgb(0x0E, 0xA5, 0xE9));
+            Color.FromArgb(0x0E, 0xA5, 0xE9),
+            estimateKey: "tables");
         tablesBtn.Click += async (_, _) => await ExtractTablesAsync();
 
         var imagesBtn = MakeQuickButton(
             Strings.T("processing.quick.images"),
-            Color.FromArgb(0xF5, 0x9E, 0x0B));
+            Color.FromArgb(0xF5, 0x9E, 0x0B),
+            estimateKey: "images");
         imagesBtn.Click += async (_, _) => await ExtractImagesAsync();
 
         var codesBtn = MakeQuickButton(
             Strings.T("processing.quick.codes"),
-            Color.FromArgb(0xEC, 0x48, 0x99));
+            Color.FromArgb(0xEC, 0x48, 0x99),
+            estimateKey: "codes");
         codesBtn.Click += async (_, _) => await ExtractCodesAsync();
 
-        quickActions.Controls.AddRange([tablesBtn, imagesBtn, codesBtn]);
+        // Brayl unicode .docx — offline, AI'siz. Faqat DOCX hujjatlar uchun
+        // aktiv bo'ladi (UpdateButtonsForDocument shu mantiqni kuzatadi).
+        var brailleDocxBtn = MakeQuickButton(
+            Strings.T("processing.quick.brailleUnicodeDocx"),
+            Color.FromArgb(0x6D, 0x28, 0xD9),
+            estimateKey: "brailleDocx");
+        brailleDocxBtn.Click += async (_, _) => await ConvertDocxToBrailleAsync();
+
+        quickActions.Controls.AddRange([tablesBtn, imagesBtn, codesBtn, brailleDocxBtn]);
         Controls.Add(quickActions);
 
-        _actionButtons = [extractBtn, convertBtn, packageBtn, tablesBtn, imagesBtn, codesBtn];
+        _actionButtons = [extractBtn, convertBtn, packageBtn, tablesBtn, imagesBtn, codesBtn, brailleDocxBtn];
 
         // Progress panel — replaces the old single status label
         _progress = new ProgressPanel
@@ -301,6 +323,8 @@ public sealed class OcrProcessingPage : UserControl
         secrets.TaskRoutes.Layout    = providerId;
         secrets.TaskRoutes.Proofread = providerId;
         secrets.TaskRoutes.Image     = providerId;
+        secrets.TaskRoutes.Table     = providerId;
+        secrets.TaskRoutes.Code      = providerId;
         _api.UpdateSecrets(secrets);
     }
 
@@ -329,7 +353,7 @@ public sealed class OcrProcessingPage : UserControl
         return tcs.Task;
     }
 
-    private static Button MakeQuickButton(string text, Color color)
+    private Button MakeQuickButton(string text, Color color, string? estimateKey = null)
     {
         var btn = new Button
         {
@@ -340,16 +364,37 @@ public sealed class OcrProcessingPage : UserControl
             BackColor = color,
             ForeColor = Color.White,
             Font = new Font("Segoe UI", 10f, FontStyle.Bold),
-            TextAlign = ContentAlignment.MiddleCenter,
+            TextAlign = ContentAlignment.MiddleLeft,
+            Padding = new Padding(10, 0, 60, 0),
             Cursor = Cursors.Hand,
             Text = text,
             AccessibleName = text,
         };
         btn.FlatAppearance.BorderSize = 0;
+        if (estimateKey is not null)
+        {
+            // Tugmaning o'ng burchagidagi kichik chip — taxminiy token sonini
+            // ko'rsatadi: "~12k", "lokal" yoki bo'sh.
+            var est = new Label
+            {
+                Text = "",
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Italic),
+                ForeColor = Color.FromArgb(0xF0, 0xF0, 0xFF),
+                BackColor = Color.Transparent,
+                AutoSize = false,
+                Width = 56,
+                Height = 20,
+                TextAlign = ContentAlignment.MiddleRight,
+                Location = new Point(btn.Width - 60, (btn.Height - 20) / 2),
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+            };
+            btn.Controls.Add(est);
+            _estimateLabels[estimateKey] = est;
+        }
         return btn;
     }
 
-    private static Button MakeActionButton(string text, string subtitle, Color color)
+    private Button MakeActionButton(string text, string subtitle, Color color, string? estimateKey = null)
     {
         var btn = new Button
         {
@@ -375,9 +420,27 @@ public sealed class OcrProcessingPage : UserControl
             ForeColor = Color.FromArgb(0xEE, 0xEE, 0xFF),
             BackColor = Color.Transparent,
             Location = new Point(14, 50),
-            Size = new Size(232, 48),
+            Size = new Size(232, 38),
         };
         btn.Controls.Add(sub);
+
+        if (estimateKey is not null)
+        {
+            var est = new Label
+            {
+                Text = "",
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Italic),
+                ForeColor = Color.FromArgb(0xF0, 0xF0, 0xFF),
+                BackColor = Color.Transparent,
+                AutoSize = false,
+                Width = 240,
+                Height = 16,
+                TextAlign = ContentAlignment.BottomLeft,
+                Location = new Point(14, 88),
+            };
+            btn.Controls.Add(est);
+            _estimateLabels[estimateKey] = est;
+        }
         return btn;
     }
 
@@ -393,6 +456,54 @@ public sealed class OcrProcessingPage : UserControl
             _docLabel.Text = Strings.T("processing.no_file");
             _docLabel.ForeColor = Color.FromArgb(0xEF, 0x44, 0x44);
         }
+        // Hujjat o'zgargach taxminiy tokenlarni qayta hisoblaymiz —
+        // fire-and-forget, foydalanuvchi kutmasligi kerak.
+        _ = RefreshEstimatesAsync();
+    }
+
+    /// <summary>
+    /// LocalEngine'dan har tugma uchun taxminiy token sonini olib, tugma
+    /// burchagidagi kichik label'ga yozadi. Hujjat yo'q bo'lsa hammasini
+    /// tozalaydi. Xato bo'lsa jim — label bo'sh qoladi.
+    /// </summary>
+    private async Task RefreshEstimatesAsync()
+    {
+        var doc = _state.ActiveDocument;
+        if (doc is null)
+        {
+            foreach (var lbl in _estimateLabels.Values) lbl.Text = "";
+            return;
+        }
+        try
+        {
+            var est = await _api.EstimateAsync(doc.Id);
+            if (est is null) return;
+            SetEst("extract",     est.ExtractTokens);
+            SetEst("convert",     est.ConvertTokens);
+            SetEst("package",     est.PackageTokens);
+            SetEst("tables",      est.QuickTableTokens);
+            SetEst("images",      est.QuickImageTokens);
+            SetEst("codes",       est.QuickCodeTokens);
+            SetEst("brailleDocx", est.BrailleDocxTokens);
+        }
+        catch { /* taxminiy hisob — xato bo'lsa shunchaki tozalanadi */ }
+    }
+
+    private void SetEst(string key, int tokens)
+    {
+        if (!_estimateLabels.TryGetValue(key, out var lbl)) return;
+        lbl.Text = FormatTokenChip(tokens);
+    }
+
+    /// <summary>
+    /// "~12k tok", "~340 tok" yoki "lokal" — UI'da o'qishga oson format.
+    /// </summary>
+    private static string FormatTokenChip(int tokens)
+    {
+        if (tokens <= 0) return Strings.T("processing.estimate.local");
+        if (tokens >= 1000)
+            return string.Format(Strings.T("processing.estimate.kilo"), tokens / 1000);
+        return string.Format(Strings.T("processing.estimate.few"), tokens);
     }
 
     private void Log(string msg) =>
@@ -703,9 +814,9 @@ public sealed class OcrProcessingPage : UserControl
             var bookTitle = layout.Title ?? Path.GetFileNameWithoutExtension(doc.Filename);
             string outDir = kind switch
             {
-                QuickKind.Tables => await _api.ExtractTablesAsync(layout, bookTitle, reporter, progressStepIndex: 1, ct: cts.Token),
+                QuickKind.Tables => await _api.ExtractTablesAsync(layout, bookTitle, explain: true, progress: reporter, progressStepIndex: 1, ct: cts.Token),
                 QuickKind.Images => await _api.ExtractImagesAsync(layout, bookTitle, describe: true, progress: reporter, progressStepIndex: 1, ct: cts.Token),
-                QuickKind.Codes  => await _api.ExtractCodesAsync(layout, bookTitle, reporter, progressStepIndex: 1, ct: cts.Token),
+                QuickKind.Codes  => await _api.ExtractCodesAsync(layout, bookTitle, explain: true, progress: reporter, progressStepIndex: 1, ct: cts.Token),
                 _ => string.Empty,
             };
 
@@ -724,6 +835,75 @@ public sealed class OcrProcessingPage : UserControl
         {
             Log($"{ex.ProviderId} API error ({ex.StatusCode}): {ex.Message}");
             _progress.Finish(false, ex.StatusCode == 0 ? "processing.error.no_key" : "processing.error.api");
+        }
+        catch (Exception ex)
+        {
+            Log($"ERROR: {ex.Message}");
+            _progress.Finish(false, "processing.error.generic");
+        }
+        finally
+        {
+            cts.Dispose();
+            SetBusy(false);
+        }
+    }
+
+    // -- 7) DOCX → brayl unicode (offline) ----------------------------------
+
+    /// <summary>
+    /// Lokal (AI'siz) konvertatsiya — kiruvchi DOCXning shaklini saqlab,
+    /// matnini brayl unicode'ga aylantiradi. Tugma faqat DOCX hujjatlar uchun
+    /// ishlaydi; boshqasini tanlasa, foydalanuvchini ogohlantiramiz.
+    /// </summary>
+    private async Task ConvertDocxToBrailleAsync()
+    {
+        var doc = RequireDoc();
+        if (doc is null) return;
+
+        const string docxMime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        if (!string.Equals(doc.MimeType, docxMime, StringComparison.OrdinalIgnoreCase))
+        {
+            MessageBox.Show(
+                this,
+                Strings.T("processing.quick.brailleUnicodeDocx.docxonly.body"),
+                Strings.T("processing.quick.brailleUnicodeDocx.docxonly.title"),
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+            return;
+        }
+
+        _logBox.Clear();
+        Log($"{Strings.T("processing.log.file")}: {doc.Filename}");
+        SetBusy(true);
+
+        var plan = Plans.For(ProgressAction.BrailleUnicodeDocx, doc.MimeType);
+        var (cts, reporter) = StartProgress(plan);
+
+        try
+        {
+            // Settings → Brayl tabidagi standart tilni hurmat qilamiz.
+            var userSettings = await _api.GetSettingsAsync();
+            var language = userSettings?.DefaultLanguage ?? "uz-latn";
+            var grade    = userSettings?.DefaultGrade    ?? 1;
+
+            var outPath = await _api.ConvertDocxToBrailleAsync(
+                doc.Id, language, grade, reporter, progressBaseStepIndex: 0, ct: cts.Token);
+
+            Log(string.Format(Strings.T("processing.quick.brailleUnicodeDocx.done"), outPath));
+            _progress.Finish(true, "processing.quick.done.status");
+
+            // Yangi faylni Explorer'da ko'rsatish (parent papkasi).
+            try
+            {
+                System.Diagnostics.Process.Start("explorer.exe",
+                    "/select,\"" + outPath + "\"");
+            }
+            catch { /* ignore */ }
+        }
+        catch (OperationCanceledException)
+        {
+            Log("Cancelled.");
+            _progress.Finish(false, "progress.cancelled");
         }
         catch (Exception ex)
         {

@@ -1,11 +1,10 @@
-// Offline OCR. Uses Windows.Media.Ocr (built into Windows 10+) when available,
-// otherwise falls back to a deterministic stub so the rest of the pipeline can
-// still run end-to-end against any document type.
+// Offline OCR. Tartibi (rasm uchun):
+//   1) Tesseract (agar <exe>/tesseract/tesseract.exe topilsa) — eng aniq
+//   2) Windows.Media.Ocr — Windows 10+ tilini ishlatadi (reflective)
+//   3) Stub — hech qaysisi ishlamasa, demo matn qaytaradi
 //
-// We intentionally avoid Tesseract / pdf2image since those require native deps;
-// the goal is a zero-install desktop binary. PDF text extraction reads stream
-// objects directly — good enough for digital PDFs; scanned PDFs fall through
-// to the stub with a note for the user.
+// PDF uchun: minimal text extractor (digital PDF) → bo'lmasa stub.
+// Skanerlangan PDFlar uchun cloud AI'ni ishlatish tavsiya etiladi.
 
 using System.Text;
 
@@ -15,8 +14,14 @@ public sealed record OcrResult(string Text, int Pages, string Engine);
 
 public sealed class OcrService
 {
-    public string EngineName => "windows-ocr+passthrough";
+    private readonly TesseractOcrService _tesseract = new();
+
+    public string EngineName => _tesseract.IsAvailable
+        ? "tesseract+windows-ocr+passthrough"
+        : "windows-ocr+passthrough";
+
     public bool IsLive => true; // Always at least the passthrough path.
+    public bool HasTesseract => _tesseract.IsAvailable;
 
     public OcrResult Extract(string path, string mimeType)
     {
@@ -51,9 +56,25 @@ public sealed class OcrService
 
     private OcrResult ExtractImage(string path)
     {
-        var text = WindowsOcr.TryRecognise(path);
-        if (text is not null)
-            return new OcrResult(text, 1, "windows-ocr");
+        // 1) Tesseract — ko'p tilli, aniq. Sinxron chaqiruv asinx wrapper
+        //    ichida — bu metod sinxron interfeysni ushlab turadi.
+        if (_tesseract.IsAvailable)
+        {
+            try
+            {
+                var text = _tesseract.RecognizeAsync(path).GetAwaiter().GetResult();
+                if (!string.IsNullOrWhiteSpace(text))
+                    return new OcrResult(text, 1, _tesseract.EngineName);
+            }
+            catch { /* Tesseract fail — keyingisiga o'tamiz */ }
+        }
+
+        // 2) Windows.Media.Ocr — built-in, lekin til paketlari talab qiladi
+        var winText = WindowsOcr.TryRecognise(path);
+        if (winText is not null)
+            return new OcrResult(winText, 1, "windows-ocr");
+
+        // 3) Stub — demo
         return Stub(path);
     }
 

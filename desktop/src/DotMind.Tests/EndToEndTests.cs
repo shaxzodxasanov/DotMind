@@ -42,10 +42,10 @@ public sealed class EndToEndTests
             var settings = await engine.GetSettingsAsync();
             Assert.NotNull(settings);
             await engine.UpdateSettingsAsync(new UserSettingsUpdate(
-                OfflineMode: true, DefaultLanguage: "uz-cyrl", DefaultGrade: 1));
+                DefaultLanguage: "uz-cyrl", DefaultGrade: 1));
             var settings2 = await engine.GetSettingsAsync();
             Assert.Equal("uz-cyrl", settings2!.DefaultLanguage);
-            Assert.True(settings2.OfflineMode);
+            Assert.Equal(1, settings2.DefaultGrade);
 
             // 4) DPAPI secret vault round-trip (uses isolated sandbox, so no
             // chance of touching the user's real vault).

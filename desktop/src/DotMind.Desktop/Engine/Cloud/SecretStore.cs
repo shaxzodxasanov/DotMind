@@ -1,11 +1,12 @@
-// DPAPI-backed credential vault.
+// Portativ secrets store — oddiy JSON matn fayli (DPAPI emas).
 //
-// Stores small JSON blobs (API keys, liblouis path, AI provider routing)
-// encrypted with the current Windows user's DPAPI scope. The cipher file is
-// unportable on purpose — copy it to another machine or user account and it
-// stops decrypting, which is the desired property for secrets.
+// Bu fayl <data>/secrets.json'ga yoziladi. Maxsus shifr yo'q — foydalanuvchi
+// dasturni USB'da olib yurishi mumkin bo'lsin uchun. **Diqqat**: API kalitlar
+// shu fayldagi har kim o'qiy oladigan matnda saqlanadi. USB yo'qolsa, kim
+// topsa, API kalitlarni ko'rishi mumkin. Foydalanuvchi tanlaganligi uchun
+// shunday saqlanadi (Bosqich 4 plan ko'rinishida).
 //
-// Schema (current):
+// Schema (joriy):
 //   {
 //     "providers": { "anthropic": { api_key, model_fast, model_smart }, "gemini": { ... } },
 //     "task_routes": { "layout": "anthropic", "proofread": "anthropic", "image": "anthropic" },
@@ -14,9 +15,12 @@
 //     "interface_language": "uz"
 //   }
 //
-// Migration from the v1 shape (top-level claude_api_key + claude_model_fast +
-// claude_model_smart) happens transparently on Load() — we read the old keys
-// and seed providers["anthropic"] from them, then drop them on the next Save.
+// Migratsiya:
+//  - v1 ("claude_api_key" top-level): Load() ichida shaffof o'qiladi va
+//    providers["anthropic"]'ga ko'chiriladi.
+//  - v2 (DPAPI bilan shifrlangan secrets.bin): agar JSON parse muvaffaqiyatsiz
+//    bo'lsa, DPAPI Unprotect'ga urinib ko'ramiz; muvaffaqiyat bo'lsa, qiymatlar
+//    yangi formatda yoziladi va eski .bin yo'qoladi.
 
 using System.Security.Cryptography;
 using System.Text;
@@ -95,20 +99,24 @@ public sealed class TaskRoutes
     [JsonPropertyName("layout")]    public string Layout { get; set; }    = "anthropic";
     [JsonPropertyName("proofread")] public string Proofread { get; set; } = "anthropic";
     [JsonPropertyName("image")]     public string Image { get; set; }     = "anthropic";
+    [JsonPropertyName("table")]     public string Table { get; set; }     = "anthropic";
+    [JsonPropertyName("code")]      public string Code { get; set; }      = "anthropic";
 
     public string GetForTask(AiTask task) => task switch
     {
         AiTask.Layout    => Layout,
         AiTask.Proofread => Proofread,
         AiTask.Image     => Image,
+        AiTask.Table     => Table,
+        AiTask.Code      => Code,
         _ => Layout,
     };
 }
 
 public sealed class SecretStore
 {
-    private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("DotMind/v1/secrets");
-    private static readonly JsonSerializerOptions Json = new() { WriteIndented = false };
+    private static readonly byte[] LegacyEntropy = Encoding.UTF8.GetBytes("DotMind/v1/secrets");
+    private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
     /// <summary>Default model names per known provider. Used when secrets are blank.</summary>
     private static readonly Dictionary<string, (string Fast, string Smart)> Defaults = new()
@@ -120,12 +128,14 @@ public sealed class SecretStore
     };
 
     private readonly string _path;
+    private readonly string _legacyPath;
     private AppSecrets _cache;
 
     public SecretStore(string dataDir)
     {
         Directory.CreateDirectory(dataDir);
-        _path = Path.Combine(dataDir, "secrets.bin");
+        _path       = Path.Combine(dataDir, "secrets.json"); // portativ, oddiy JSON
+        _legacyPath = Path.Combine(dataDir, "secrets.bin");  // eski DPAPI-shifrlangan
         _cache = Load();
     }
 
@@ -141,34 +151,52 @@ public sealed class SecretStore
     {
         SeedDefaults(secrets);
         var json = JsonSerializer.SerializeToUtf8Bytes(secrets, Json);
-        var cipher = ProtectedData.Protect(json, Entropy, DataProtectionScope.CurrentUser);
-        File.WriteAllBytes(_path, cipher);
+        File.WriteAllBytes(_path, json);
+        // Migratsiya tugashi bilan eski shifrlangan faylni o'chiramiz —
+        // foydalanuvchi noaniqlikda qolmasligi uchun.
+        if (File.Exists(_legacyPath))
+        {
+            try { File.Delete(_legacyPath); } catch { /* best-effort */ }
+        }
         _cache = secrets;
     }
 
     private AppSecrets Load()
     {
-        if (!File.Exists(_path))
+        // 1) Yangi JSON shakli.
+        if (File.Exists(_path))
         {
-            var fresh = new AppSecrets();
-            SeedDefaults(fresh);
-            return fresh;
+            try
+            {
+                var bytes = File.ReadAllBytes(_path);
+                var secrets = ParseWithMigration(bytes);
+                SeedDefaults(secrets);
+                return secrets;
+            }
+            catch { /* JSON buzilgan — yangidan boshlaymiz, lekin eski DPAPI'ni ham sinab ko'ramiz */ }
         }
-        try
+
+        // 2) Eski DPAPI shakli — bir martalik o'qib, JSON'ga ko'chiramiz.
+        if (File.Exists(_legacyPath))
         {
-            var cipher = File.ReadAllBytes(_path);
-            var json = ProtectedData.Unprotect(cipher, Entropy, DataProtectionScope.CurrentUser);
-            var secrets = ParseWithMigration(json);
-            SeedDefaults(secrets);
-            return secrets;
+            try
+            {
+                var cipher = File.ReadAllBytes(_legacyPath);
+                var json = ProtectedData.Unprotect(cipher, LegacyEntropy, DataProtectionScope.CurrentUser);
+                var secrets = ParseWithMigration(json);
+                SeedDefaults(secrets);
+                // Birinchi muvaffaqiyatli migratsiya — JSON'ga yozamiz va eski
+                // faylni Save() o'zi o'chiradi.
+                Save(secrets);
+                return secrets;
+            }
+            catch { /* DPAPI fail (boshqa user, boshqa mashina) — bo'sh boshlaymiz */ }
         }
-        catch
-        {
-            // Cipher tampered with or written under a different user — reset.
-            var reset = new AppSecrets();
-            SeedDefaults(reset);
-            return reset;
-        }
+
+        // 3) Hech narsa yo'q — bo'sh holatdan boshlaymiz.
+        var fresh = new AppSecrets();
+        SeedDefaults(fresh);
+        return fresh;
     }
 
     /// <summary>
@@ -217,6 +245,13 @@ public sealed class SecretStore
             if (routesEl.TryGetProperty("layout",    out var l) && l.ValueKind == JsonValueKind.String) secrets.TaskRoutes.Layout    = l.GetString() ?? "anthropic";
             if (routesEl.TryGetProperty("proofread", out var p) && p.ValueKind == JsonValueKind.String) secrets.TaskRoutes.Proofread = p.GetString() ?? "anthropic";
             if (routesEl.TryGetProperty("image",     out var i) && i.ValueKind == JsonValueKind.String) secrets.TaskRoutes.Image     = i.GetString() ?? "anthropic";
+            if (routesEl.TryGetProperty("table",     out var tb) && tb.ValueKind == JsonValueKind.String) secrets.TaskRoutes.Table   = tb.GetString() ?? "anthropic";
+            if (routesEl.TryGetProperty("code",      out var cd) && cd.ValueKind == JsonValueKind.String) secrets.TaskRoutes.Code    = cd.GetString() ?? "anthropic";
+            // Eski sozlamalarda Table/Code yo'q bo'lsa, Layout marshrutidan
+            // nasldan olamiz — yangi vazifalar avtomatik "katta og'a" provayder
+            // bilan ishlasin (foydalanuvchi keyin alohida o'zgartiradi).
+            if (!routesEl.TryGetProperty("table", out _)) secrets.TaskRoutes.Table = secrets.TaskRoutes.Layout;
+            if (!routesEl.TryGetProperty("code", out _))  secrets.TaskRoutes.Code  = secrets.TaskRoutes.Layout;
         }
 
         // v1 migration — if no providers were defined, pull claude_api_key etc. into anthropic.

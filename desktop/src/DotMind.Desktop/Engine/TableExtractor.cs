@@ -12,6 +12,7 @@
 
 using System.Text;
 using DotMind.Core;
+using DotMind.Desktop.Engine.Cloud;
 using DotMind.Desktop.Services.Progress;
 
 namespace DotMind.Desktop.Engine;
@@ -30,6 +31,7 @@ public sealed class TableExtractor
         LayoutDocument layout,
         string outDir,
         string? bookTitle = null,
+        TableService? tableService = null,
         IProgress<ProgressReport>? progress = null,
         int progressStepIndex = 0,
         CancellationToken ct = default)
@@ -67,11 +69,30 @@ public sealed class TableExtractor
             var xlsxPath = Path.Combine(outDir, baseName + ".xlsx");
             _xlsx.Write(xlsxPath, block.TableRows!, sheetName: baseName);
 
-            var meaningPath = Path.Combine(outDir, baseName + "_meaning.txt");
             var blockIndex = blocksList.IndexOf(block);
+
+            // Ixtiyoriy AI tushuntirgich — chaqirib ko'ramiz, xato bo'lsa jim
+            // o'tamiz (har jadvalga bog'liq emas, faqat metadata ham bor).
+            TableExplanation? aiExplanation = null;
+            if (tableService is not null)
+            {
+                try
+                {
+                    var linearised = TableSemantics.Linearise(block, tableNumber: idx) ?? "";
+                    var topic = LayoutContext.FindNearestHeading(blocksList, blockIndex);
+                    var surrounding = BuildSurroundingProse(blocksList, blockIndex);
+                    aiExplanation = await tableService.ExplainAsync(
+                        baseName, linearised, bookTitle ?? layout.Title,
+                        block.ChapterTitle, topic, surrounding, ct);
+                }
+                catch (OperationCanceledException) { throw; }
+                catch { /* AI fail — _meaning.txt header bilan baribir yoziladi */ }
+            }
+
+            var meaningPath = Path.Combine(outDir, baseName + "_meaning.txt");
             await File.WriteAllTextAsync(
                 meaningPath,
-                BuildMeaning(layout, blockIndex, idx, bookTitle),
+                BuildMeaning(layout, blockIndex, idx, bookTitle, aiExplanation),
                 new UTF8Encoding(false),
                 ct);
 
@@ -82,6 +103,19 @@ public sealed class TableExtractor
         return result;
     }
 
+    private static string BuildSurroundingProse(IReadOnlyList<LayoutBlock> blocks, int idx)
+    {
+        var before = LayoutContext.SurroundingProse(blocks, idx, direction: -1, take: 2);
+        var after  = LayoutContext.SurroundingProse(blocks, idx, direction: +1, take: 2);
+        if (before.Count == 0 && after.Count == 0) return "";
+        var sb = new StringBuilder();
+        for (int j = before.Count - 1; j >= 0; j--)
+            sb.AppendLine(LayoutContext.JoinSpans(before[j].Spans));
+        foreach (var b in after)
+            sb.AppendLine(LayoutContext.JoinSpans(b.Spans));
+        return sb.ToString().TrimEnd();
+    }
+
     /// <summary>
     /// Build the human-readable _meaning.txt body. Layout: "Kitob / Bob /
     /// Mavzu / Sahifa" header, then the AI-inferred purpose, then the prose
@@ -89,7 +123,8 @@ public sealed class TableExtractor
     /// before/after), then the linearised table.
     /// </summary>
     internal static string BuildMeaning(
-        LayoutDocument layout, int tableBlockIndex, int displayNumber, string? bookTitle)
+        LayoutDocument layout, int tableBlockIndex, int displayNumber, string? bookTitle,
+        TableExplanation? aiExplanation = null)
     {
         var blocks = layout.Blocks;
         if (tableBlockIndex < 0 || tableBlockIndex >= blocks.Count)
@@ -120,6 +155,24 @@ public sealed class TableExtractor
             sb.AppendLine();
             sb.AppendLine("Maqsad:");
             sb.AppendLine(block.TablePurpose);
+        }
+
+        if (aiExplanation is not null && !string.IsNullOrWhiteSpace(aiExplanation.Purpose))
+        {
+            sb.AppendLine();
+            sb.AppendLine("AI tushuntirishi:");
+            sb.AppendLine(aiExplanation.Purpose);
+            if (aiExplanation.KeyConcepts.Count > 0)
+            {
+                sb.AppendLine();
+                sb.AppendLine("Kalit tushunchalar: " + string.Join(", ", aiExplanation.KeyConcepts));
+            }
+            if (aiExplanation.TeacherNotes.Count > 0)
+            {
+                sb.AppendLine();
+                sb.AppendLine("O'qituvchi uchun izoh:");
+                foreach (var n in aiExplanation.TeacherNotes) sb.AppendLine("• " + n);
+            }
         }
 
         if (surroundingBefore.Count > 0 || surroundingAfter.Count > 0)

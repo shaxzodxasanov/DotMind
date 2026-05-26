@@ -111,6 +111,22 @@ public sealed class LiblouisService
     public static readonly string[] SupportedLanguages =
         ["uz-latn", "uz-cyrl", "en-us-g1", "en-us-g2", "math"];
 
+    /// <summary>
+    /// SettingsPage dropdown'i shu ro'yxatdan to'ldiriladi. <c>Display</c> —
+    /// foydalanuvchiga ko'rinadigan matn (lokalga moslab tarjima qilinmagan
+    /// — bularning aksariyati til kodlari va daraja raqamlari).
+    /// Yangi <c>.utb</c> / <c>.ctb</c> qo'shilsa, shu yerga 1 qator
+    /// qo'shilsa kifoya — UI o'z-o'zidan yangilanadi.
+    /// </summary>
+    public static readonly IReadOnlyList<(string Code, int Grade, string Display)> AvailableTables = new[]
+    {
+        ("uz-latn",  1, "O'zbek (Lotin) — 1-daraja"),
+        ("uz-cyrl",  1, "O'zbek (Kirill) — 1-daraja"),
+        ("en-us-g1", 1, "Inglizcha — 1-daraja"),
+        ("en-us-g2", 2, "Inglizcha — 2-daraja (qisqartmali)"),
+        ("math",     1, "Matematika"),
+    };
+
     private static string ResolveTable(string language, int grade) => language switch
     {
         "uz-latn" => "uz-latn-g1.utb",

@@ -1,12 +1,12 @@
-// Settings page laid out as four tabs:
+// Settings page laid out as three tabs + a status strip at the top:
 //
-//   General  — UI language, local data folder, offline/cloud-sync flags.
+//   [Status pills]  — kompakt holat: AI provayder, OCR motor, Brayl motor.
+//   General  — UI language, local data folder.
 //   AI       — per-provider API key + models (Anthropic, Gemini, …), task
 //              routes (Layout / Proofread / Image → which provider), trace
 //              log folder shortcut. Adding a new provider here is a single
 //              entry in SecretStore.KnownProviderIds.
-//   Braille  — Liblouis folder, default language + grade.
-//   Engines  — Read-only health view of OCR / AI / braille engines.
+//   Braille  — Liblouis folder, default language (grade kodga ko'milgan).
 //
 // All labels go through Strings.T(...). The language combobox is the one
 // place that writes back into AppSecrets.InterfaceLanguage and reminds the
@@ -31,14 +31,14 @@ public sealed class SettingsPage : UserControl
     // General tab
     private readonly ComboBox _languageCombo;
     private readonly TextBox _dataDirBox;
-    private readonly CheckBox _offlineCheck;
-    private readonly CheckBox _cloudSyncCheck;
 
     // AI tab — one card per known provider, plus task routes + trace folder
     private readonly Dictionary<string, ProviderControls> _providerControls = new();
     private readonly ComboBox _layoutRouteCombo;
     private readonly ComboBox _proofreadRouteCombo;
     private readonly ComboBox _imageRouteCombo;
+    private readonly ComboBox _tableRouteCombo;
+    private readonly ComboBox _codeRouteCombo;
     private readonly CheckBox _autoProofreadCheck;
 
     // Braille tab
@@ -46,8 +46,10 @@ public sealed class SettingsPage : UserControl
     private readonly ComboBox _defaultLangCombo;
     private readonly NumericUpDown _defaultGradeNum;
 
-    // Engines tab
-    private readonly ListView _integrationsListView;
+    // Status pills row (replaces the old Engines tab) — refreshed on Load.
+    private readonly Label _aiStatusPill;
+    private readonly Label _ocrStatusPill;
+    private readonly Label _brailleStatusPill;
 
     /// <summary>
     /// Language combobox options — populated from Strings.Available so a user
@@ -56,8 +58,13 @@ public sealed class SettingsPage : UserControl
     /// </summary>
     private (string Code, string Display)[] _interfaceLanguages = Array.Empty<(string, string)>();
 
-    private static readonly string[] BrailleLanguages =
-        ["uz-latn", "uz-cyrl", "en-us-g1", "en-us-g2", "math"];
+    /// <summary>
+    /// Brayl Til + Daraja kombinatsiyasi — har element <c>LiblouisService.AvailableTables</c>
+    /// dan keladi. Foydalanuvchi shu ro'yxatdan bittasini tanlasa, yashirin
+    /// holatda til kodi va daraja birga saqlanadi.
+    /// </summary>
+    private (string Code, int Grade, string Display)[] _brailleTables =
+        Array.Empty<(string, int, string)>();
 
     /// <summary>One AI provider's UI controls — created on demand for each id.</summary>
     private sealed class ProviderControls
@@ -104,37 +111,33 @@ public sealed class SettingsPage : UserControl
         foreach (var (_, display) in _interfaceLanguages) _languageCombo.Items.Add(display);
 
         _dataDirBox = new TextBox { ReadOnly = true, BackColor = Color.FromArgb(0xF0, 0xEE, 0xF8) };
-        _offlineCheck = new CheckBox { Text = Strings.T("settings.offlineMode"), AutoSize = true };
-        _cloudSyncCheck = new CheckBox { Text = Strings.T("settings.cloudSync"), AutoSize = true };
 
         _autoProofreadCheck = new CheckBox { Text = Strings.T("settings.autoProofread"), AutoSize = true };
         _layoutRouteCombo    = NewProviderCombo();
         _proofreadRouteCombo = NewProviderCombo();
         _imageRouteCombo     = NewProviderCombo();
+        _tableRouteCombo     = NewProviderCombo();
+        _codeRouteCombo      = NewProviderCombo();
 
         _liblouisDirBox = new TextBox { PlaceholderText = Strings.T("settings.liblouisDir.placeholder") };
-        _defaultLangCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 160 };
-        foreach (var l in BrailleLanguages) _defaultLangCombo.Items.Add(l);
-        _defaultGradeNum = new NumericUpDown { Minimum = 1, Maximum = 2, Value = 1, Width = 80 };
+        _brailleTables = DotMind.Desktop.Engine.Liblouis.LiblouisService.AvailableTables.ToArray();
+        _defaultLangCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300 };
+        foreach (var (_, _, display) in _brailleTables) _defaultLangCombo.Items.Add(display);
+        // _defaultGradeNum saqlanadi (boshqa joylarda kerak bo'lsa qaytib chiqariladi),
+        // lekin UI'da ko'rsatilmaydi — daraja kombinatsiya elementiga ko'milgan.
+        _defaultGradeNum = new NumericUpDown { Minimum = 1, Maximum = 2, Value = 1, Width = 80, Visible = false };
 
-        _integrationsListView = new ListView
-        {
-            View = View.Details,
-            FullRowSelect = true,
-            GridLines = true,
-            Font = new Font("Segoe UI", 9.5f),
-            BorderStyle = BorderStyle.FixedSingle,
-            BackColor = Color.White,
-            Dock = DockStyle.Fill,
-        };
-        _integrationsListView.Columns.Add(Strings.T("settings.engines.col.service"), 120);
-        _integrationsListView.Columns.Add(Strings.T("settings.engines.col.engine"), 260);
-        _integrationsListView.Columns.Add(Strings.T("settings.engines.col.status"), 100);
+        // Status pills — kompakt holat lentasi. Engines tabini bir-uch satrli
+        // tablitsa o'rniga, har sahifa ochilganda ko'zga ko'rinadigan 3 ta pill
+        // bilan almashtirildi.
+        _aiStatusPill      = NewStatusPill();
+        _ocrStatusPill     = NewStatusPill();
+        _brailleStatusPill = NewStatusPill();
+        Controls.Add(BuildStatusStrip());
 
         tabs.TabPages.Add(BuildGeneralTab());
         tabs.TabPages.Add(BuildAiTab());
         tabs.TabPages.Add(BuildBrailleTab());
-        tabs.TabPages.Add(BuildEnginesTab());
 
         Controls.Add(tabs);
 
@@ -251,9 +254,6 @@ public sealed class SettingsPage : UserControl
             catch { /* ignore */ }
         };
         AddRow(stack, "", openBtn);
-
-        AddRow(stack, "", _offlineCheck);
-        AddRow(stack, "", _cloudSyncCheck);
 
         page.Controls.Add(stack);
         return page;
@@ -430,6 +430,8 @@ public sealed class SettingsPage : UserControl
         AddRow(stack, Strings.T("settings.taskRoute.layout"),    _layoutRouteCombo);
         AddRow(stack, Strings.T("settings.taskRoute.proofread"), _proofreadRouteCombo);
         AddRow(stack, Strings.T("settings.taskRoute.image"),     _imageRouteCombo);
+        AddRow(stack, Strings.T("settings.taskRoute.table"),     _tableRouteCombo);
+        AddRow(stack, Strings.T("settings.taskRoute.code"),      _codeRouteCombo);
 
         card.Controls.Add(stack);
         return card;
@@ -482,35 +484,44 @@ public sealed class SettingsPage : UserControl
         AddRow(stack, Strings.T("settings.liblouisDir"), libRow);
         AddSpacer(stack);
         AddRow(stack, Strings.T("settings.defaultLang"), _defaultLangCombo);
-        AddRow(stack, Strings.T("settings.defaultGrade"), _defaultGradeNum);
 
         page.Controls.Add(stack);
         return page;
     }
 
-    private TabPage BuildEnginesTab()
+    /// <summary>
+    /// Builds the 3-pill horizontal strip that replaces the old "Vositalar" tab.
+    /// Pills carry only short strings — the actual configuration UI lives in
+    /// the AI and Brayl tabs below them.
+    /// </summary>
+    private Panel BuildStatusStrip()
     {
-        var page = new TabPage(Strings.T("settings.tab.engines")) { Padding = new Padding(16), BackColor = Color.White };
-        var refreshBtn = new Button
+        var strip = new FlowLayoutPanel
         {
-            Text = Strings.T("settings.engines.refresh"),
-            Width = 140,
-            Height = 30,
             Dock = DockStyle.Top,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(0x5B, 0xB8, 0xF5),
-            ForeColor = Color.White,
-            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
-            Cursor = Cursors.Hand,
+            Height = 38,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            BackColor = Color.FromArgb(0xF0, 0xEE, 0xF8),
+            Padding = new Padding(0, 4, 0, 4),
         };
-        refreshBtn.FlatAppearance.BorderSize = 0;
-        refreshBtn.Click += async (_, _) => await RefreshAsync();
-        var spacer = new Panel { Height = 8, Dock = DockStyle.Top };
-        page.Controls.Add(_integrationsListView);
-        page.Controls.Add(spacer);
-        page.Controls.Add(refreshBtn);
-        return page;
+        strip.Controls.Add(_aiStatusPill);
+        strip.Controls.Add(_ocrStatusPill);
+        strip.Controls.Add(_brailleStatusPill);
+        return strip;
     }
+
+    private static Label NewStatusPill() => new()
+    {
+        AutoSize = true,
+        Padding = new Padding(10, 6, 10, 6),
+        Margin = new Padding(4, 2, 4, 2),
+        Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+        BackColor = Color.White,
+        ForeColor = Color.FromArgb(0x33, 0x33, 0x55),
+        BorderStyle = BorderStyle.FixedSingle,
+        Text = "—",
+    };
 
     // -- Layout helpers ------------------------------------------------------
 
@@ -545,7 +556,6 @@ public sealed class SettingsPage : UserControl
 
     private async Task RefreshAsync()
     {
-        _integrationsListView.Items.Clear();
         try
         {
             var health = _state.BackendHealth ?? await _api.GetHealthAsync();
@@ -558,19 +568,18 @@ public sealed class SettingsPage : UserControl
             _dataDirBox.Text = _api.DataDir;
 
             var i = health.Integrations;
-            _integrationsListView.Items.Add(new ListViewItem(new[]
-                { "AI", i.Ai.Name, i.Ai.Live ? Strings.T("settings.status.live") : Strings.T("settings.status.local") }));
-            _integrationsListView.Items.Add(new ListViewItem(new[]
-                { "OCR", i.Ocr.Name, i.Ocr.Live ? Strings.T("settings.status.live") : Strings.T("settings.status.local") }));
-            _integrationsListView.Items.Add(new ListViewItem(new[]
-                { "Brayl", i.Braille.Engine, i.Braille.Live ? Strings.T("settings.status.live") : Strings.T("settings.status.local") }));
+            UpdatePill(_aiStatusPill,      "AI",   i.Ai.Name,       i.Ai.Live);
+            UpdatePill(_ocrStatusPill,     "OCR",  i.Ocr.Name,      i.Ocr.Live);
+            UpdatePill(_brailleStatusPill, "Brayl", i.Braille.Engine, i.Braille.Live);
 
             var settings = await _api.GetSettingsAsync();
             if (settings is not null)
             {
-                _offlineCheck.Checked = settings.OfflineMode;
-                _cloudSyncCheck.Checked = settings.CloudSync;
-                var langIdx = Array.FindIndex(BrailleLanguages, s => s == settings.DefaultLanguage);
+                var langIdx = Array.FindIndex(_brailleTables,
+                    t => string.Equals(t.Code, settings.DefaultLanguage, StringComparison.OrdinalIgnoreCase)
+                         && t.Grade == settings.DefaultGrade);
+                if (langIdx < 0) langIdx = Array.FindIndex(_brailleTables,
+                    t => string.Equals(t.Code, settings.DefaultLanguage, StringComparison.OrdinalIgnoreCase));
                 _defaultLangCombo.SelectedIndex = langIdx >= 0 ? langIdx : 0;
                 _defaultGradeNum.Value = Math.Clamp(settings.DefaultGrade, 1, 2);
             }
@@ -595,10 +604,14 @@ public sealed class SettingsPage : UserControl
             _layoutRouteCombo.SelectedItem    = secrets.TaskRoutes.Layout;
             _proofreadRouteCombo.SelectedItem = secrets.TaskRoutes.Proofread;
             _imageRouteCombo.SelectedItem     = secrets.TaskRoutes.Image;
+            _tableRouteCombo.SelectedItem     = secrets.TaskRoutes.Table;
+            _codeRouteCombo.SelectedItem      = secrets.TaskRoutes.Code;
             // Fallback to first known provider if the saved route is unknown.
             if (_layoutRouteCombo.SelectedIndex    < 0 && _layoutRouteCombo.Items.Count > 0)    _layoutRouteCombo.SelectedIndex = 0;
             if (_proofreadRouteCombo.SelectedIndex < 0 && _proofreadRouteCombo.Items.Count > 0) _proofreadRouteCombo.SelectedIndex = 0;
             if (_imageRouteCombo.SelectedIndex     < 0 && _imageRouteCombo.Items.Count > 0)     _imageRouteCombo.SelectedIndex = 0;
+            if (_tableRouteCombo.SelectedIndex     < 0 && _tableRouteCombo.Items.Count > 0)     _tableRouteCombo.SelectedIndex = 0;
+            if (_codeRouteCombo.SelectedIndex      < 0 && _codeRouteCombo.Items.Count > 0)      _codeRouteCombo.SelectedIndex = 0;
 
             _liblouisDirBox.Text = secrets.LiblouisDir ?? "";
             _autoProofreadCheck.Checked = secrets.AutoProofread;
@@ -618,11 +631,21 @@ public sealed class SettingsPage : UserControl
     {
         try
         {
+            // Combined dropdown ko'milgan til + daraja juftligini bitta tanlovga
+            // aylantiradi — saqlash paytida ikkalasini ham ajratamiz.
+            string? brailleLang = null;
+            int? brailleGrade = null;
+            if (_defaultLangCombo.SelectedIndex >= 0
+                && _defaultLangCombo.SelectedIndex < _brailleTables.Length)
+            {
+                var sel = _brailleTables[_defaultLangCombo.SelectedIndex];
+                brailleLang = sel.Code;
+                brailleGrade = sel.Grade;
+            }
+
             await _api.UpdateSettingsAsync(new UserSettingsUpdate(
-                OfflineMode: _offlineCheck.Checked,
-                CloudSync: _cloudSyncCheck.Checked,
-                DefaultLanguage: _defaultLangCombo.SelectedItem as string,
-                DefaultGrade: (int)_defaultGradeNum.Value));
+                DefaultLanguage: brailleLang,
+                DefaultGrade: brailleGrade));
 
             var previousLang = _api.GetSecrets().InterfaceLanguage;
             var chosenLang = _languageCombo.SelectedIndex >= 0
@@ -640,6 +663,8 @@ public sealed class SettingsPage : UserControl
                     Layout    = _layoutRouteCombo.SelectedItem as string    ?? "anthropic",
                     Proofread = _proofreadRouteCombo.SelectedItem as string ?? "anthropic",
                     Image     = _imageRouteCombo.SelectedItem as string     ?? "anthropic",
+                    Table     = _tableRouteCombo.SelectedItem as string     ?? "anthropic",
+                    Code      = _codeRouteCombo.SelectedItem as string      ?? "anthropic",
                 },
             };
             foreach (var (providerId, controls) in _providerControls)
@@ -685,6 +710,21 @@ public sealed class SettingsPage : UserControl
     {
         _statusLabel.Text = text;
         _statusLabel.ForeColor = color;
+    }
+
+    /// <summary>
+    /// Pill rangini hayotbaxshlik holatiga qarab o'zgartiradi: live (yashil),
+    /// fallback/local (sariq). Matn: "[label] engineName".
+    /// </summary>
+    private static void UpdatePill(Label pill, string label, string engineName, bool live)
+    {
+        pill.Text = $"  {label}: {engineName}  ";
+        pill.BackColor = live
+            ? Color.FromArgb(0xE3, 0xF7, 0xE9)   // soft green
+            : Color.FromArgb(0xFD, 0xF1, 0xD7);  // soft amber
+        pill.ForeColor = live
+            ? Color.FromArgb(0x16, 0x82, 0x3A)
+            : Color.FromArgb(0x9A, 0x65, 0x06);
     }
 
     private static int? ParseNullableInt(string text)

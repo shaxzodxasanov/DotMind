@@ -45,6 +45,10 @@ x86/
 
 # --- DotMind runtime ---
 *.log
+# Portativ ma'lumotlar papkasi: secrets, uploads, exports, ai-trace, logs —
+# bularning hech qaysisini commit qilmaymiz. Foydalanuvchining lokal holati.
+desktop/src/DotMind.Desktop/bin/**/data/
+desktop/src/DotMind.Desktop/data/
 
 # --- OS ---
 .DS_Store

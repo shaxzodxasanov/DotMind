@@ -16,6 +16,8 @@ public enum ProgressAction
     QuickTables,
     QuickImages,
     QuickCodes,
+    /// <summary>DOCX → brayl unicode (offline; AI'siz).</summary>
+    BrailleUnicodeDocx,
 }
 
 public static class Plans
@@ -40,6 +42,7 @@ public static class Plans
             ProgressAction.QuickTables => Quick("progress.title.quickTables", "progress.step.quick.write.tables", IsDocx(mimeType)),
             ProgressAction.QuickImages => Quick("progress.title.quickImages", "progress.step.quick.write.images", IsDocx(mimeType)),
             ProgressAction.QuickCodes  => Quick("progress.title.quickCodes",  "progress.step.quick.write.codes",  IsDocx(mimeType)),
+            ProgressAction.BrailleUnicodeDocx => BrailleUnicode(),
             _ => throw new ArgumentOutOfRangeException(nameof(action)),
         };
 
@@ -74,6 +77,15 @@ public static class Plans
             // re-calibrates from observed elapsed time anyway.
             new ProgressStep("progress.step.convert.1.pdf", 180.0),
             new ProgressStep("progress.step.convert.2",      3.0),
+        });
+
+    private static ProgressPlan BrailleUnicode() => new(
+        "progress.title.brailleUnicodeDocx",
+        new[]
+        {
+            new ProgressStep("progress.step.brailleUnicodeDocx.1", 1.5),  // DOCX o'qish
+            new ProgressStep("progress.step.brailleUnicodeDocx.2", 4.0),  // brayl tarjima
+            new ProgressStep("progress.step.brailleUnicodeDocx.3", 1.5),  // DOCX yozish
         });
 
     private static ProgressPlan Quick(string titleKey, string writeStepKey, bool docx) =>

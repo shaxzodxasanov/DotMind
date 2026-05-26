@@ -1,6 +1,8 @@
 // Single facade over every service the UI consumes. Keeps everything in
 // process — no backend, no jobs queue, no HTTP. State (documents + settings)
-// is persisted to %LOCALAPPDATA%/DotMind so it survives restarts.
+// is persisted to <exe>/data so the whole install — including secrets,
+// uploads, exports, traces, logs — moves as one folder. Drop the build onto
+// a USB stick and run from anywhere.
 //
 // What this engine exposes:
 //   - Document upload / list                    (UploadDocumentAsync, ListDocumentsAsync)
@@ -48,9 +50,12 @@ public sealed class LocalEngine
     private readonly LayoutService _layout;
     private readonly ProofreadService _proofread;
     private readonly ImageService _imageService;
+    private readonly TableService _tableService;
+    private readonly CodeService _codeService;
     private readonly TableExtractor _tableExtractor = new();
     private readonly ImageExtractor _imageExtractor = new();
     private readonly CodeExtractor _codeExtractor = new();
+    private readonly DocxBrailleConverter _docxBrailleConverter;
     private readonly BookPackager _packager = new();
     private readonly DocxReader _docxReader = new();
     private readonly DocxBuilder _docxBuilder = new();
@@ -83,6 +88,9 @@ public sealed class LocalEngine
         _layout = new LayoutService(_aiFactory);
         _proofread = new ProofreadService(_aiFactory);
         _imageService = new ImageService(_aiFactory);
+        _tableService = new TableService(_aiFactory);
+        _codeService = new CodeService(_aiFactory);
+        _docxBrailleConverter = new DocxBrailleConverter(_braille);
         _logger = new FileLogger(_dataDir);
         _logger.Info("startup", $"DotMind engine started; data dir = {_dataDir}");
 
@@ -101,18 +109,66 @@ public sealed class LocalEngine
             ContrastMode: "Normal",
             FontScale: 1.0,
             DefaultLanguage: "uz-latn",
-            DefaultGrade: 1,
-            OfflineMode: true,
-            CloudSync: false);
+            DefaultGrade: 1);
 
         LoadState();
     }
 
     public string DataDir => _dataDir;
 
-    private static string DefaultDataDir() => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "DotMind");
+    /// <summary>
+    /// Standart ma'lumotlar papkasi — <c>*.exe</c> yonidagi <c>data/</c>.
+    /// Bu dasturni portativ qiladi: USB'ga butun papka ko'chirilsa, secrets
+    /// + uploads + exports + ai-trace + logs hammasi birga ketadi.
+    /// </summary>
+    private static string DefaultDataDir()
+    {
+        var here = Path.Combine(AppContext.BaseDirectory, "data");
+        // Eski (v1) joydan yumshoq migratsiya — agar foydalanuvchi
+        // %LOCALAPPDATA%/DotMind'da ish boshlagan bo'lsa va portativ
+        // joy hali bo'sh bo'lsa, butun mazmunni ko'chirib o'tkazamiz.
+        var legacy = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "DotMind");
+        TryMigrateLegacyDataDir(legacy, here);
+        return here;
+    }
+
+    /// <summary>
+    /// Eski roaming-style ma'lumotlarni exe yonidagi <c>data/</c>ga ko'chiradi —
+    /// faqat yangi papka bo'sh va eski papka ma'lum fayllarga ega bo'lsa.
+    /// Xato bo'lsa jim — foydalanuvchi qo'l bilan ko'chirishi mumkin.
+    /// </summary>
+    private static void TryMigrateLegacyDataDir(string legacy, string portable)
+    {
+        try
+        {
+            if (!Directory.Exists(legacy)) return;
+            if (Directory.Exists(portable)
+                && (Directory.EnumerateFiles(portable).Any()
+                    || Directory.EnumerateDirectories(portable).Any()))
+            {
+                return; // portable joy allaqachon to'lgan — tegmaymiz
+            }
+            Directory.CreateDirectory(portable);
+            foreach (var src in Directory.EnumerateFileSystemEntries(legacy))
+            {
+                var dst = Path.Combine(portable, Path.GetFileName(src));
+                if (Directory.Exists(src)) CopyDirectory(src, dst);
+                else File.Copy(src, dst, overwrite: false);
+            }
+        }
+        catch { /* Migratsiya — best-effort. */ }
+    }
+
+    private static void CopyDirectory(string src, string dst)
+    {
+        Directory.CreateDirectory(dst);
+        foreach (var f in Directory.EnumerateFiles(src))
+            File.Copy(f, Path.Combine(dst, Path.GetFileName(f)), overwrite: false);
+        foreach (var d in Directory.EnumerateDirectories(src))
+            CopyDirectory(d, Path.Combine(dst, Path.GetFileName(d)));
+    }
 
     // -- health --------------------------------------------------------------
 
@@ -389,6 +445,54 @@ public sealed class LocalEngine
         return result;
     }
 
+    /// <summary>
+    /// DOCX hujjatini ochib, har matn run'ini brayl unicode'ga aylantirib
+    /// yangi DOCX faylga yozadi. Lokal, AI'siz, internet talab qilmaydi.
+    /// Saqlanadi: paragraf, sarlavha, jadval, alignment, footnote. Olib
+    /// tashlanadi: rang, qalin, kursiv, shrift, tasvirlar.
+    /// </summary>
+    public async Task<string> ConvertDocxToBrailleAsync(
+        Guid docId,
+        string language = "uz-latn",
+        int grade = 1,
+        IProgress<ProgressReport>? progress = null,
+        int progressBaseStepIndex = 0,
+        CancellationToken ct = default)
+    {
+        if (!_documents.TryGetValue(docId, out var doc))
+            throw new InvalidOperationException($"Hujjat {docId} topilmadi.");
+
+        if (!string.Equals(doc.Meta.MimeType,
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                "Brayl unicode konvertatsiyasi faqat DOCX hujjatlar uchun ishlaydi.");
+        }
+
+        // 1) DOCX'ni o'qish
+        progress?.Report(new ProgressReport(progressBaseStepIndex, 0));
+        var inputBytes = await File.ReadAllBytesAsync(doc.StoredPath, ct);
+        progress?.Report(new ProgressReport(progressBaseStepIndex, 1));
+
+        // 2) Brayl tarjima
+        progress?.Report(new ProgressReport(progressBaseStepIndex + 1, 0));
+        var outputBytes = await Task.Run(
+            () => _docxBrailleConverter.Convert(inputBytes, language, grade), ct);
+        progress?.Report(new ProgressReport(progressBaseStepIndex + 1, 1));
+
+        // 3) Yangi DOCX'ni yozish — exports/{title}_brayl.docx
+        progress?.Report(new ProgressReport(progressBaseStepIndex + 2, 0));
+        var baseName = Path.GetFileNameWithoutExtension(doc.Meta.Filename);
+        var outName = SanitiseFileName(baseName) + "_brayl.docx";
+        var outPath = Path.Combine(_exportsDir, outName);
+        await File.WriteAllBytesAsync(outPath, outputBytes, ct);
+        progress?.Report(new ProgressReport(progressBaseStepIndex + 2, 1));
+
+        _logger.Info("braille-unicode", $"Wrote {outPath} ({outputBytes.Length:N0} bayt, til={language}, daraja={grade})");
+        return outPath;
+    }
+
     // -- standalone extraction (Tezkor ajratish tugmalari) ------------------
 
     /// <summary>
@@ -399,13 +503,15 @@ public sealed class LocalEngine
     public async Task<string> ExtractTablesAsync(
         LayoutDocument layout,
         string bookTitle,
+        bool explain = true,
         IProgress<ProgressReport>? progress = null,
         int progressStepIndex = 0,
         CancellationToken ct = default)
     {
         var outDir = Path.Combine(_exportsDir, SanitiseFileName(bookTitle) + "_tables");
-        var files = await _tableExtractor.ExtractAsync(layout, outDir, bookTitle, progress, progressStepIndex, ct);
-        _logger.Info("extract", $"Tables: wrote {files.Count} jadval to {outDir}");
+        var ai = explain && _tableService.IsConfigured ? _tableService : null;
+        var files = await _tableExtractor.ExtractAsync(layout, outDir, bookTitle, ai, progress, progressStepIndex, ct);
+        _logger.Info("extract", $"Tables: wrote {files.Count} jadval to {outDir} (AI={ai is not null})");
         return outDir;
     }
 
@@ -436,15 +542,90 @@ public sealed class LocalEngine
     public async Task<string> ExtractCodesAsync(
         LayoutDocument layout,
         string bookTitle,
+        bool explain = true,
         IProgress<ProgressReport>? progress = null,
         int progressStepIndex = 0,
         CancellationToken ct = default)
     {
         var outDir = Path.Combine(_exportsDir, SanitiseFileName(bookTitle) + "_codes");
-        var files = await _codeExtractor.ExtractAsync(layout, outDir, bookTitle, progress, progressStepIndex, ct);
-        _logger.Info("extract", $"Codes: wrote {files.Count} kod faylini {outDir}");
+        var ai = explain && _codeService.IsConfigured ? _codeService : null;
+        var files = await _codeExtractor.ExtractAsync(layout, outDir, bookTitle, ai, progress, progressStepIndex, ct);
+        _logger.Info("extract", $"Codes: wrote {files.Count} kod faylini {outDir} (AI={ai is not null})");
         return outDir;
     }
+
+    // -- token estimate (har tugma yonida ko'rsatish uchun) ----------------
+
+    /// <summary>
+    /// Har sahifa tugmasi uchun taxminiy AI tokenlar sonini hisoblaydi. Lokal
+    /// (Tesseract, DOCX→brayl) tugmalar uchun nol qaytaradi — bu UI'da "lokal"
+    /// deb belgilanadi. Hujjat yo'q bo'lsa hammasi bo'sh keladi.
+    /// </summary>
+    public async Task<DocumentEstimates?> EstimateAsync(Guid docId, CancellationToken ct = default)
+    {
+        if (!_documents.TryGetValue(docId, out var doc)) return null;
+
+        var isDocx = string.Equals(doc.Meta.MimeType,
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            StringComparison.OrdinalIgnoreCase);
+        var isImage = doc.Meta.MimeType.StartsWith("image/", StringComparison.OrdinalIgnoreCase);
+        var isPdf = string.Equals(doc.Meta.MimeType, "application/pdf", StringComparison.OrdinalIgnoreCase);
+
+        int extractTokens = 0;       // Matn ajratish — OCR (lokal bo'lishi mumkin) yoki AI
+        int layoutTokens  = 0;       // Word'ga aylantirish va boshqalar — AI Layout
+        int proofreadTokens = 0;
+        int imageTokens = 0;
+
+        if (isPdf)
+        {
+            // PDF → AI vision: ~bytes/2500 + system prompt + qaytarish
+            layoutTokens = doc.Meta.SizeBytes > 0 ? (int)(doc.Meta.SizeBytes / 2500) + 500 : 1000;
+            extractTokens = layoutTokens; // PDF → matn ham AI vision orqali
+        }
+        else if (isImage)
+        {
+            // Rasm → vision ~1500
+            layoutTokens  = 1500 + 300;
+            extractTokens = _ocr.HasTesseract ? 0 : layoutTokens;
+        }
+        else if (isDocx)
+        {
+            // DOCX → lokal o'qish, AI'siz Layout
+            extractTokens = 0;
+            // Lekin Word'ga "qayta yozish" hali ham AI tahliliga muhtoj bo'lmasligi
+            // mumkin (DocxReader bor) — biz 0 deb qo'yamiz, "lokal" deb ko'rsatamiz.
+            layoutTokens = 0;
+        }
+
+        // Brayl kitob to'plami — Layout + proofread + image describe.
+        proofreadTokens = isDocx ? 0 : (int)(layoutTokens * 0.6); // proofread ko'p matn → kichikroq
+        // Layout'dan rasmlar soni allaqachon ma'lum emas — taxminiy: PDF/rasmlar
+        // uchun 10 ta rasm → 15000 tokens.
+        var ballparkImages = isPdf ? 10 : (isImage ? 1 : 0);
+        imageTokens = ballparkImages * 1500;
+
+        await Task.CompletedTask;
+        return new DocumentEstimates(
+            ExtractTokens:   extractTokens,
+            ConvertTokens:   layoutTokens,
+            PackageTokens:   layoutTokens + proofreadTokens + imageTokens,
+            QuickTableTokens: layoutTokens + 400,       // jadval AI: kichik
+            QuickImageTokens: layoutTokens + imageTokens,
+            QuickCodeTokens:  layoutTokens + 300,
+            BrailleDocxTokens: 0,                       // lokal
+            IsLocalDocx: isDocx);
+    }
+
+    /// <summary>Har tugma uchun taxminiy token soni — UI label'ga moslashtirilgan.</summary>
+    public sealed record DocumentEstimates(
+        int ExtractTokens,
+        int ConvertTokens,
+        int PackageTokens,
+        int QuickTableTokens,
+        int QuickImageTokens,
+        int QuickCodeTokens,
+        int BrailleDocxTokens,
+        bool IsLocalDocx);
 
     // -- printing ------------------------------------------------------------
 
@@ -472,8 +653,6 @@ public sealed class LocalEngine
             FontScale = patch.FontScale ?? _settings.FontScale,
             DefaultLanguage = patch.DefaultLanguage ?? _settings.DefaultLanguage,
             DefaultGrade = patch.DefaultGrade ?? _settings.DefaultGrade,
-            OfflineMode = patch.OfflineMode ?? _settings.OfflineMode,
-            CloudSync = patch.CloudSync ?? _settings.CloudSync,
         };
         SaveState();
         return Task.FromResult<UserSettingsRead?>(_settings);
