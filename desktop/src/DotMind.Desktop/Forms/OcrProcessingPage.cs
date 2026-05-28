@@ -872,8 +872,28 @@ public sealed class OcrProcessingPage : UserControl
             return;
         }
 
+        // Brayl jadvalini har konvertatsiyadan oldin tanlash imkonini beramiz.
+        // Standart — Settings → Brayl tabidagi saqlangan tanlov.
+        var userSettings = await _api.GetSettingsAsync();
+        var defaultLang  = userSettings?.DefaultLanguage ?? "uz-latn";
+        var defaultGrade = userSettings?.DefaultGrade    ?? 1;
+
+        string language;
+        int grade;
+        using (var picker = new BrailleTablePickerDialog(defaultLang, defaultGrade))
+        {
+            if (picker.ShowDialog(this) != DialogResult.OK)
+            {
+                // Foydalanuvchi bekor qildi — hech narsa qilmaymiz.
+                return;
+            }
+            language = picker.PickedLanguage;
+            grade    = picker.PickedGrade;
+        }
+
         _logBox.Clear();
         Log($"{Strings.T("processing.log.file")}: {doc.Filename}");
+        Log(string.Format(Strings.T("brailleDocx.picker.using"), language, grade));
         SetBusy(true);
 
         var plan = Plans.For(ProgressAction.BrailleUnicodeDocx, doc.MimeType);
@@ -881,11 +901,6 @@ public sealed class OcrProcessingPage : UserControl
 
         try
         {
-            // Settings → Brayl tabidagi standart tilni hurmat qilamiz.
-            var userSettings = await _api.GetSettingsAsync();
-            var language = userSettings?.DefaultLanguage ?? "uz-latn";
-            var grade    = userSettings?.DefaultGrade    ?? 1;
-
             var outPath = await _api.ConvertDocxToBrailleAsync(
                 doc.Id, language, grade, reporter, progressBaseStepIndex: 0, ct: cts.Token);
 
