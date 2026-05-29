@@ -880,7 +880,11 @@ public sealed class OcrProcessingPage : UserControl
 
         string language;
         int grade;
-        using (var picker = new BrailleTablePickerDialog(defaultLang, defaultGrade))
+        // Sozlamalardagi Liblouis o'rnatma papkasi (root) — agar foydalanuvchi
+        // tizimda alohida liblouis o'rnatgan bo'lsa, o'sha yerdagi jadvallar
+        // ham picker'da paydo bo'ladi.
+        var extraLiblouisRoot = _api.GetSecrets().LiblouisDir;
+        using (var picker = new BrailleTablePickerDialog(defaultLang, defaultGrade, extraLiblouisRoot))
         {
             if (picker.ShowDialog(this) != DialogResult.OK)
             {

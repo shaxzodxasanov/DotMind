@@ -127,15 +127,111 @@ public sealed class LiblouisService
         ("math",     1, "Matematika"),
     };
 
-    private static string ResolveTable(string language, int grade) => language switch
+    /// <summary>
+    /// Ilova bilan keladigan jadvallar papkasi — <c>&lt;exe&gt;/braille-tables</c>.
+    /// .csproj fayllarni shu nom ostida nusxalaydi (qarang: <c>DotMind.Desktop.csproj</c>).
+    /// </summary>
+    public static string BundledTablesDir { get; } =
+        Path.Combine(AppContext.BaseDirectory, "braille-tables");
+
+    /// <summary>
+    /// Curated 5 ta jadval (foydalanuvchiga tanish nomlar bilan) + topilgan
+    /// barcha <c>*.utb</c>/<c>*.ctb</c> fayllar. Curated yuqorida, qolganlari
+    /// alifbo tartibida pastda. <paramref name="extraLiblouisRoot"/> — Sozlamalar
+    /// → Brayl tabidagi Liblouis o'rnatma papkasi (root); haqiqiy tablitsalar
+    /// joyini topish uchun <see cref="FindTablesDir"/> ishlatiladi.
+    /// </summary>
+    public static IReadOnlyList<(string Code, int Grade, string Display)> GetAllTables(
+        string? extraLiblouisRoot)
     {
-        "uz-latn" => "uz-latn-g1.utb",
-        "uz-cyrl" => "uz-cyrl.utb",
-        "en-us-g1" => "en-us-g1.ctb",
-        "en-us-g2" => "en-us-g2.ctb",
-        "math" => "ru-math.ctb",
-        _ => "uz-latn-g1.utb",
-    };
+        // Curated jadvallarning Code qiymatlari aliaslar ("uz-latn", "math") —
+        // hech qachon haqiqiy fayl nomi ("uz-latn-g1.utb") bilan to'qnashmaydi,
+        // shuning uchun bitta dedup HashSet kifoya.
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var combined = new List<(string Code, int Grade, string Display)>(
+            AvailableTables.Count + 512);
+        foreach (var t in AvailableTables)
+        {
+            if (seen.Add(t.Code)) combined.Add(t);
+        }
+        var extraTablesDir = string.IsNullOrWhiteSpace(extraLiblouisRoot)
+            ? null
+            : FindTablesDir(extraLiblouisRoot!);
+        foreach (var t in DiscoverTables(BundledTablesDir, extraTablesDir))
+        {
+            if (seen.Add(t.Code)) combined.Add(t);
+        }
+        return combined;
+    }
+
+    /// <summary>
+    /// Berilgan papkalardan <c>*.utb</c> va <c>*.ctb</c> tarjima jadvallarini
+    /// topib, alifbo tartibida qaytaradi. Yordamchi <c>.uti</c>/<c>.cti</c>/
+    /// <c>.tbl</c> fayllar olinmaydi — ular faqat <c>include</c> qilinadi.
+    /// </summary>
+    public static IReadOnlyList<(string Code, int Grade, string Display)> DiscoverTables(
+        params string?[] searchDirs)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var result = new List<(string Code, int Grade, string Display)>();
+        foreach (var dir in searchDirs)
+        {
+            if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) continue;
+            // OS pattern-filter ishlatamiz — har fayl uchun ext.Equals chaqirig'i kerak emas.
+            EnumerateInto(dir, "*.utb", seen, result);
+            EnumerateInto(dir, "*.ctb", seen, result);
+        }
+        result.Sort(static (a, b) => string.Compare(a.Display, b.Display, StringComparison.OrdinalIgnoreCase));
+        return result;
+    }
+
+    private static void EnumerateInto(
+        string dir, string pattern,
+        HashSet<string> seen,
+        List<(string Code, int Grade, string Display)> result)
+    {
+        IEnumerable<string> files;
+        try { files = Directory.EnumerateFiles(dir, pattern); }
+        catch { return; }
+        foreach (var file in files)
+        {
+            var name = Path.GetFileName(file);
+            if (!seen.Add(name)) continue;
+            var stem = name[..^4]; // ".utb"/".ctb" — 4 belgi
+            result.Add((name, ParseGradeFromName(stem), stem));
+        }
+    }
+
+    private static int ParseGradeFromName(string stem)
+    {
+        // Fayl nomidagi "-g0", "-g1", "-g2", "-G3" ko'rinishidagi daraja
+        // belgisini topib raqamini qaytaradi. Yo'q bo'lsa — 1.
+        var idx = stem.LastIndexOf("-g", StringComparison.OrdinalIgnoreCase);
+        if (idx >= 0 && idx + 2 < stem.Length && char.IsDigit(stem[idx + 2]))
+            return stem[idx + 2] - '0';
+        return 1;
+    }
+
+    private static string ResolveTable(string language, int grade)
+    {
+        // Foydalanuvchi to'g'ridan-to'g'ri liblouis fayl nomini tanlasa
+        // (masalan, BrailleTablePickerDialog'dagi discovered ro'yxatdan),
+        // uni o'zgartirishsiz qaytaramiz.
+        if (language.EndsWith(".utb", StringComparison.OrdinalIgnoreCase)
+            || language.EndsWith(".ctb", StringComparison.OrdinalIgnoreCase))
+        {
+            return language;
+        }
+        return language switch
+        {
+            "uz-latn" => "uz-latn-g1.utb",
+            "uz-cyrl" => "uz-cyrl.utb",
+            "en-us-g1" => "en-us-g1.ctb",
+            "en-us-g2" => "en-us-g2.ctb",
+            "math" => "ru-math.ctb",
+            _ => "uz-latn-g1.utb",
+        };
+    }
 
     private static int CountCells(string s)
     {
