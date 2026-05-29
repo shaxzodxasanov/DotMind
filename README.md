@@ -158,7 +158,8 @@ Domain atamalari (BRF, BRL, PEF, DBT, contraction, grade...):
 
 ## Litsenziya
 
-Mulkiy — DotMind. Liblouis LGPLv2.1 (alohida DLL sifatida).
+GPLv3 — DotMind. To'liq matn: [`LICENSE`](LICENSE).
+Liblouis alohida DLL sifatida keladi (LGPLv2.1).
 
 ---
 
@@ -278,4 +279,5 @@ Domain terms (BRF, BRL, PEF, DBT, contraction, grade...):
 
 ## License
 
-Proprietary — DotMind. Liblouis LGPLv2.1 (as a separate DLL).
+GPLv3 — DotMind. Full text: [`LICENSE`](LICENSE).
+Liblouis ships as a separate DLL (LGPLv2.1).

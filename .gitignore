@@ -42,6 +42,11 @@ x86/
 !.env.example
 *.pem
 *.key
+# Foydalanuvchining API kalitlari — hech qachon commit qilinmasin.
+# Odatda <exe>/data/ ostida (yuqorida ignore'langan), lekin dastur boshqa
+# papkadan ishga tushsa ham tasodifan ketib qolmasligi uchun nom bo'yicha ham.
+secrets.json
+secrets.bin
 
 # --- DotMind runtime ---
 *.log
