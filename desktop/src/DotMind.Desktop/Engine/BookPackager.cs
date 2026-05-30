@@ -254,10 +254,13 @@ public sealed class BookPackager
             var b = blocks[i];
             if (b.Type != BlockType.Formula || string.IsNullOrEmpty(b.Latex)) continue;
 
-            // Translate the LaTeX via the Russian math table. Liblouis falls
-            // back to the C# engine when no native DLL is configured; the
-            // result is whatever braille both engines agree on.
-            var brl = braille.Translate(b.Latex!, language: "math", grade: 1).Unicode;
+            // First linearise the LaTeX into plain Unicode math notation
+            // (\frac{1}{2} → 1/2, x^2, √(x), α, ×), then translate via the math
+            // table. Feeding raw LaTeX would braille the backslash commands and
+            // braces literally. Liblouis falls back to the C# engine when no
+            // native DLL is configured.
+            var linear = MathLinearizer.Linearize(b.Latex);
+            var brl = braille.Translate(linear, language: "math", grade: 1).Unicode;
             blocks[i] = b with { Spans = new[] { new TextSpan(brl) } };
         }
         return layout with { Blocks = blocks };

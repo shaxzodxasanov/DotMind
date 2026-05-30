@@ -45,7 +45,9 @@ public sealed class ImageService
     public async Task<ImageDescription> DescribeAsync(
         byte[] imageBytes, string mediaType, string? fileName = null, CancellationToken ct = default)
     {
-        var client = _factory.For(AiTask.Image);
+        // Prefer the routed Image provider; fall back to any configured
+        // provider that can see images when the routed one can't.
+        var client = _factory.For(AiTask.Image, AiCapabilities.Image);
         if ((client.Capabilities & AiCapabilities.Image) != AiCapabilities.Image)
             throw new AiApiException(
                 client.ProviderId, 0,

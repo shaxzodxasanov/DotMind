@@ -108,7 +108,7 @@ public sealed class GeminiClient : IAiClient
             using var resp = await _http.SendAsync(http, ct);
             var body = await resp.Content.ReadAsStringAsync(ct);
             if (!resp.IsSuccessStatusCode)
-                throw new AiApiException(Id, (int)resp.StatusCode, body);
+                throw AiApiException.FromResponse(Id, resp, body);
 
             var parsed = JsonSerializer.Deserialize<GenerateContentResponse>(body, Json)
                 ?? throw new AiApiException(Id, (int)resp.StatusCode, "empty response body");

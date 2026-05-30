@@ -25,7 +25,7 @@ Yoki `desktop\DotMind.Desktop.sln` ni Visual Studio / Rider'da ochib **F5**.
 
 Birinchi ishga tushganda:
 1. **Sozlamalar → AI** — kamida bitta provayder kalitini yozing (Anthropic,
-   Google Gemini, OpenAI yoki DeepSeek). Birortasi ham bo'lmasa, faqat
+   Google Gemini, OpenAI, DeepSeek yoki Grok). Birortasi ham bo'lmasa, faqat
    lokal funksiyalar ishlaydi (Tesseract OCR, DOCX → Brayl Unicode).
 2. **Sozlamalar → Brayl** — ixtiyoriy: tizimda alohida liblouis o'rnatgan
    bo'lsangiz, papka yo'lini ko'rsating. Bo'lmasa, ilova bilan keladigan
@@ -78,7 +78,7 @@ desktop/
     │   ├── Engine/
     │   │   ├── Cloud/              AI provayderlar abstraksiyasi
     │   │   │   ├── IAiClient.cs    har provayder amalga oshiradigan interfeys
-    │   │   │   ├── Providers/      Anthropic, Gemini, OpenAI, DeepSeek
+    │   │   │   ├── Providers/      Anthropic, Gemini, OpenAI, DeepSeek, Grok
     │   │   │   ├── AiTraceLog      har AI so'rovi/javobi .md faylga
     │   │   │   ├── AiUsageMonitor  kunlik token/so'rov hisobi
     │   │   │   ├── LayoutService   PDF/rasm → LayoutDocument
@@ -113,9 +113,10 @@ desktop/
 | Provayder | Matn | Rasm | PDF | Kunlik bepul |
 |---|---|---|---|---|
 | **Anthropic Claude** | ✓ | ✓ | ✓ | — (pulli) |
-| **Google Gemini** | ✓ | ✓ | ✓ | **250 so'rov/kun (Flash)** |
+| **Google Gemini** | ✓ | ✓ | ✓ | **bepul tier (Flash)** |
 | **OpenAI ChatGPT** | ✓ | ✓ | ✗ | — (pulli) |
 | **DeepSeek** | ✓ | ✗ | ✗ | — (pulli) |
+| **xAI Grok** | ✓ | ✓ | ✗ | — (pulli) |
 
 5 ta vazifa har biriga alohida provayder belgilanadi (Settings → AI →
 Vazifa marshrutlash): **Layout** (hujjat tuzilmasi), **Proofread**
@@ -186,8 +187,8 @@ Or open `desktop\DotMind.Desktop.sln` in Visual Studio / Rider and press
 
 First run:
 1. **Settings → AI** — paste at least one provider key (Anthropic, Google
-   Gemini, OpenAI, or DeepSeek). With none configured, only local features
-   work (Tesseract OCR, DOCX → braille Unicode).
+   Gemini, OpenAI, DeepSeek, or Grok). With none configured, only local
+   features work (Tesseract OCR, DOCX → braille Unicode).
 2. **Settings → Braille** — optional: if you have a system-wide liblouis
    install, point Settings at its folder. Otherwise the bundled tables
    under `<exe>/braille-tables/` are used.
@@ -232,9 +233,10 @@ braille-tables/               ← liblouis .utb/.ctb tables
 | Provider | Text | Image | PDF | Free tier |
 |---|---|---|---|---|
 | **Anthropic Claude** | ✓ | ✓ | ✓ | — (paid) |
-| **Google Gemini** | ✓ | ✓ | ✓ | **250 req/day (Flash)** |
+| **Google Gemini** | ✓ | ✓ | ✓ | **free tier (Flash)** |
 | **OpenAI ChatGPT** | ✓ | ✓ | ✗ | — (paid) |
 | **DeepSeek** | ✓ | ✗ | ✗ | — (paid) |
+| **xAI Grok** | ✓ | ✓ | ✗ | — (paid) |
 
 Each of 5 tasks gets its own provider (Settings → AI → Task routing):
 **Layout** (document structure), **Proofread** (review), **Image** (image

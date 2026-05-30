@@ -71,8 +71,9 @@ public sealed class LayoutService
         - Images: copy the source caption number into `image_original_name`,
           e.g. "1.06-rasm Grafik interfeys". When the caption is missing, use
           "<chapter>.<figure>-rasm".
-        - Formulas: keep `latex` minimal and unambiguous (the host app converts
-          it to Russian-braille via liblouis ru-math.ctb).
+        - Formulas: keep `latex` minimal and unambiguous (the host app
+          linearises it — \frac, ^, _, \sqrt, Greek, operators → plain Unicode
+          math — then brailles it through a liblouis math table).
         - Code blocks: use `"type": "code"` for HTML, JavaScript, Python, CSS,
           SQL, or shell snippets. Put the raw source in a single span; do not
           re-indent or re-wrap. Set `code_lang` and, if the textbook names a
@@ -99,7 +100,7 @@ public sealed class LayoutService
         string? sourceFileName = null,
         CancellationToken ct = default)
     {
-        var client = _factory.For(AiTask.Layout);
+        var client = _factory.For(AiTask.Layout, AiCapabilities.Pdf);
         EnsureCapability(client, AiCapabilities.Pdf, "PDF tahlili");
         var content = new[]
         {
@@ -118,7 +119,7 @@ public sealed class LayoutService
     public async Task<LayoutDocument> ExtractFromImageAsync(
         byte[] imageBytes, string mediaType, string? sourceFileName = null, CancellationToken ct = default)
     {
-        var client = _factory.For(AiTask.Layout);
+        var client = _factory.For(AiTask.Layout, AiCapabilities.Image);
         EnsureCapability(client, AiCapabilities.Image, "Rasm tahlili");
         var content = new[]
         {

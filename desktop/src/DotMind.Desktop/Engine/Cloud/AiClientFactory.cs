@@ -50,6 +50,31 @@ public sealed class AiClientFactory
     }
 
     /// <summary>
+    /// Like <see cref="For(AiTask)"/>, but when the user-routed provider can't
+    /// satisfy <paramref name="required"/> (e.g. Layout routed to OpenAI, which
+    /// rejects PDF), transparently falls back to the first *configured* provider
+    /// that can. When nothing capable is configured, returns the routed client
+    /// unchanged so the caller's capability guard still surfaces a clear error.
+    /// The substitute provider is visible in the trace log (it records the real
+    /// ProviderId of every call).
+    /// </summary>
+    public IAiClient For(AiTask task, AiCapabilities required)
+    {
+        var routed = For(task);
+        if (Satisfies(routed, required)) return routed;
+
+        foreach (var id in SecretStore.KnownProviderIds)
+        {
+            var candidate = Create(id, task);
+            if (Satisfies(candidate, required)) return candidate;
+        }
+        return routed;
+    }
+
+    private static bool Satisfies(IAiClient client, AiCapabilities required) =>
+        client.IsConfigured && (client.Capabilities & required) == required;
+
+    /// <summary>
     /// Client for a specific provider id, regardless of task routing. Used by
     /// the Settings page when the user clicks "Test ulanish" on a single
     /// provider card.
@@ -60,13 +85,16 @@ public sealed class AiClientFactory
     private IAiClient Create(string providerId, AiTask task)
     {
         var prompt = WarningPrompt;
-        return providerId switch
+        IAiClient client = providerId switch
         {
             AnthropicClient.Id => new AnthropicClient(_secrets, task, _trace, _usage, prompt, _http),
             GeminiClient.Id    => new GeminiClient(_secrets, task, _trace, _usage, prompt, _http),
             OpenAiClient.Id    => new OpenAiClient(_secrets, task, _trace, _usage, prompt, _http),
             DeepSeekClient.Id  => new DeepSeekClient(_secrets, task, _trace, _usage, prompt, _http),
+            GrokClient.Id      => new GrokClient(_secrets, task, _trace, _usage, prompt, _http),
             _ => throw new InvalidOperationException($"Noma'lum AI provayder: '{providerId}'. Sozlamalardan tekshiring."),
         };
+        // Every provider gets transparent rate-limit / transient-error retries.
+        return new RetryingAiClient(client);
     }
 }

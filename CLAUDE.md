@@ -22,7 +22,7 @@ Java/.NET sinflari, metodlari, fayl nomlari — ingliz tilida (C# konventsiyasi)
 
 - **.NET 10 WinForms** ish stoli ilovasi (`net10.0-windows`)
 - **Portativ**: barcha ma'lumotlar `<exe>/data/`'da; USB'da yuradi
-- **4 ta AI provayder**: Anthropic, Gemini, OpenAI, DeepSeek
+- **5 ta AI provayder**: Anthropic, Gemini, OpenAI, DeepSeek, Grok
 - **62 ta xUnit testi**, hammasi oflayn ishlaydi (`dotnet test`)
 - **3 ta interfeys tili**: uz, en, ru (`Localization/Languages/*.ini`)
 - **450+ liblouis brayl jadvali** ilova bilan keladi
@@ -195,7 +195,7 @@ Class names, method names, file names — English (C# convention).
 
 - **.NET 10 WinForms** desktop app (`net10.0-windows`)
 - **Portable**: all runtime data under `<exe>/data/`; survives USB transit
-- **4 AI providers**: Anthropic, Gemini, OpenAI, DeepSeek
+- **5 AI providers**: Anthropic, Gemini, OpenAI, DeepSeek, Grok
 - **62 xUnit tests**, all offline (`dotnet test`)
 - **3 UI languages**: uz, en, ru (`Localization/Languages/*.ini`)
 - **450+ liblouis braille tables** ship with the app

@@ -42,9 +42,9 @@ ko'rsatadi. Birinchi marta loyihaga kirayotgan bo'lsangiz, avval
      ▼               ▼              ▼
 ┌──────────┐  ┌──────────────┐  ┌─────────────────┐
 │ liblouis │  │ Anthropic/   │  │ Tesseract.exe   │
-│ .dll     │  │ Gemini/      │  │ → Windows.Media │
-│ (native) │  │ OpenAI/      │  │   .Ocr → stub   │
-│          │  │ DeepSeek HTTP│  │                 │
+│ .dll     │  │ Gemini/OpenAI│  │ → Windows.Media │
+│ (native) │  │ DeepSeek/    │  │   .Ocr → stub   │
+│          │  │ Grok  HTTP   │  │                 │
 └──────────┘  └──────────────┘  └─────────────────┘
 ```
 
@@ -101,10 +101,10 @@ import qilmaydi). Testga osongina ajratiladi.
 ```
                   AiClientFactory
                         │
-        ┌──────┬────────┼────────┬──────┐
-        ▼      ▼        ▼        ▼      ▼
-   Anthropic Gemini   OpenAI  DeepSeek  ...
-   Client    Client   Client  Client
+     ┌─────┬──────┬───┴───┬────────┬──────┐
+     ▼     ▼      ▼       ▼        ▼      ▼
+ Anthropic Gemini OpenAI DeepSeek Grok   ...
+ Client    Client Client Client   Client
 
   Har biri: IAiClient
   - ProviderId, DisplayName, IsConfigured
@@ -347,10 +347,10 @@ Easy to isolate for tests.
 ```
                   AiClientFactory
                         │
-        ┌──────┬────────┼────────┬──────┐
-        ▼      ▼        ▼        ▼      ▼
-   Anthropic Gemini   OpenAI  DeepSeek  ...
-   Client    Client   Client  Client
+     ┌─────┬──────┬───┴───┬────────┬──────┐
+     ▼     ▼      ▼       ▼        ▼      ▼
+ Anthropic Gemini OpenAI DeepSeek Grok   ...
+ Client    Client Client Client   Client
 
   Each implements IAiClient:
   - ProviderId, DisplayName, IsConfigured
