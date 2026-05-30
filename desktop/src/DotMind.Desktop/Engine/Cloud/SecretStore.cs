@@ -122,9 +122,10 @@ public sealed class SecretStore
     private static readonly Dictionary<string, (string Fast, string Smart)> Defaults = new()
     {
         ["anthropic"] = ("claude-sonnet-4-6",  "claude-opus-4-7"),
-        ["gemini"]    = ("gemini-2.5-flash",   "gemini-2.5-pro"),
+        ["gemini"]    = ("gemini-3-flash",     "gemini-3-pro"),
         ["openai"]    = ("gpt-4o-mini",        "gpt-4o"),
         ["deepseek"]  = ("deepseek-chat",      "deepseek-reasoner"),
+        ["grok"]      = ("grok-4-fast",        "grok-4"),
     };
 
     private readonly string _path;

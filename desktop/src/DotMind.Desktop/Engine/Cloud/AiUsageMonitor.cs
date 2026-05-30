@@ -36,10 +36,11 @@ public sealed class AiUsageMonitor
     /// </summary>
     private static readonly Dictionary<string, (int? Requests, int? InputTokens)> BuiltInLimits = new()
     {
-        ["gemini"]    = (Requests: 250, InputTokens: null), // Gemini 2.5 Flash free tier
+        ["gemini"]    = (Requests: 250, InputTokens: null), // Gemini Flash free-tier daily request cap
         ["anthropic"] = (null, null),
         ["openai"]    = (null, null),
         ["deepseek"]  = (null, null),
+        ["grok"]      = (null, null),
     };
 
     private static readonly JsonSerializerOptions Json = new()

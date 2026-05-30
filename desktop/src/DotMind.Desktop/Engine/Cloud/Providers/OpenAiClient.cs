@@ -34,21 +34,18 @@ public sealed class OpenAiClient : IAiClient
     private readonly AiTask _task;
     private readonly AiTraceLog? _trace;
     private readonly AiUsageMonitor? _usage;
-    private readonly Func<UsageWarning, Task<bool>>? _warningPrompt;
     private readonly HttpClient _http;
 
     public OpenAiClient(
         SecretStore secrets, AiTask task,
         AiTraceLog? trace = null,
         AiUsageMonitor? usage = null,
-        Func<UsageWarning, Task<bool>>? warningPrompt = null,
         HttpClient? http = null)
     {
         _secrets = secrets;
         _task = task;
         _trace = trace;
         _usage = usage;
-        _warningPrompt = warningPrompt;
         _http = http ?? new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
     }
 
@@ -79,18 +76,6 @@ public sealed class OpenAiClient : IAiClient
 
         var model = tier == AiTier.Smart ? providerSecrets.ModelSmart : providerSecrets.ModelFast;
 
-        // Pre-flight quota check — if the request is estimated to break the
-        // user's known limits, ask before sending.
-        if (_usage is not null && _warningPrompt is not null)
-        {
-            var estimate = _usage.EstimateInputTokens(content);
-            if (_usage.ShouldWarn(Id, estimate, providerSecrets) is { } warning)
-            {
-                var keepGoing = await _warningPrompt(warning);
-                if (!keepGoing) throw new OperationCanceledException("Foydalanuvchi kvota ogohlantirishida bekor qildi.");
-            }
-        }
-
         using var trace = _trace?.Begin(_task, Id, DisplayName, model, tier, content, system);
         try
         {
@@ -113,7 +98,7 @@ public sealed class OpenAiClient : IAiClient
             using var resp = await _http.SendAsync(http, ct);
             var body = await resp.Content.ReadAsStringAsync(ct);
             if (!resp.IsSuccessStatusCode)
-                throw new AiApiException(Id, (int)resp.StatusCode, body);
+                throw AiApiException.FromResponse(Id, resp, body);
 
             var parsed = JsonSerializer.Deserialize<ChatCompletionsResponse>(body, Json)
                 ?? throw new AiApiException(Id, (int)resp.StatusCode, "empty response body");

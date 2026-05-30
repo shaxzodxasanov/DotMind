@@ -4,10 +4,11 @@
 // (PDFs as `document` blocks, images as `image` blocks). The fast/smart model
 // names come from the secret store (providers["anthropic"].ModelFast/Smart).
 //
-// On HTTP failure we surface an AiApiException with the upstream error text
-// so the caller can decide whether to retry, downgrade, or fall back to the
-// offline stub. There is no client-side retry loop on purpose — silent retries
-// of expensive API calls have a way of producing surprise bills.
+// On HTTP failure we surface an AiApiException with the upstream error text.
+// This client does no retrying itself; bounded retries for transient statuses
+// (429 / 5xx, which are rejected/failed calls and so don't bill) are layered on
+// by RetryingAiClient at the factory. Quota pre-flight warnings live in
+// QuotaGuardAiClient — neither concern leaks into this provider code.
 
 using System.Net.Http.Json;
 using System.Text;
@@ -33,21 +34,18 @@ public sealed class AnthropicClient : IAiClient
     private readonly AiTask _task;
     private readonly AiTraceLog? _trace;
     private readonly AiUsageMonitor? _usage;
-    private readonly Func<UsageWarning, Task<bool>>? _warningPrompt;
     private readonly HttpClient _http;
 
     public AnthropicClient(
         SecretStore secrets, AiTask task,
         AiTraceLog? trace = null,
         AiUsageMonitor? usage = null,
-        Func<UsageWarning, Task<bool>>? warningPrompt = null,
         HttpClient? http = null)
     {
         _secrets = secrets;
         _task = task;
         _trace = trace;
         _usage = usage;
-        _warningPrompt = warningPrompt;
         // No per-request timeout: a multi-page PDF through Claude vision can
         // legitimately take 5-10+ minutes, and the old 5-minute cap was
         // hitting users on the first real document. Cancellation is driven
@@ -82,16 +80,6 @@ public sealed class AnthropicClient : IAiClient
 
         var model = tier == AiTier.Smart ? providerSecrets.ModelSmart : providerSecrets.ModelFast;
 
-        if (_usage is not null && _warningPrompt is not null)
-        {
-            var estimate = _usage.EstimateInputTokens(content);
-            if (_usage.ShouldWarn(Id, estimate, providerSecrets) is { } warning)
-            {
-                var keepGoing = await _warningPrompt(warning);
-                if (!keepGoing) throw new OperationCanceledException("Foydalanuvchi kvota ogohlantirishida bekor qildi.");
-            }
-        }
-
         var wireBlocks = content.Select(ToWire).ToList();
 
         using var trace = _trace?.Begin(_task, Id, DisplayName, model, tier, content, system);
@@ -113,7 +101,7 @@ public sealed class AnthropicClient : IAiClient
             using var resp = await _http.SendAsync(http, ct);
             var body = await resp.Content.ReadAsStringAsync(ct);
             if (!resp.IsSuccessStatusCode)
-                throw new AiApiException(Id, (int)resp.StatusCode, body);
+                throw AiApiException.FromResponse(Id, resp, body);
 
             var parsed = JsonSerializer.Deserialize<MessagesResponse>(body, Json)
                 ?? throw new AiApiException(Id, (int)resp.StatusCode, "empty response body");
