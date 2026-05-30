@@ -28,24 +28,34 @@ public sealed class PrintService
             throw new FileNotFoundException("BRF file not found", brfPath);
 
         var doc = new PrintDocument { DocumentName = Path.GetFileName(brfPath) };
-        using var reader = new StreamReader(brfPath);
+        // Read the whole file up front and page through it with a persistent
+        // index. The old StreamReader-in-the-handler approach lost one line at
+        // every page boundary: the while-condition read the next line, but when
+        // the page was full it returned without drawing it, so that line never
+        // made it onto paper. A dropped braille line on an embosser is a silent
+        // data-loss bug, so we keep the line until it is actually rendered.
+        var lines = File.ReadAllLines(brfPath);
+        int next = 0;
 
         doc.PrintPage += (_, e) =>
         {
             using var font = new Font("Consolas", 10f);
             var brush = System.Drawing.Brushes.Black;
+            var g = e.Graphics!;
             var margin = e.MarginBounds;
             float y = margin.Top;
-            float lineH = font.GetHeight(e.Graphics!);
-            string? line;
-            while ((line = reader.ReadLine()) is not null)
+            float lineH = font.GetHeight(g);
+            while (next < lines.Length)
             {
-                if (y + lineH > margin.Bottom)
+                // Break only after at least one line on this page — otherwise a
+                // line taller than the page would loop forever.
+                if (y + lineH > margin.Bottom && y > margin.Top)
                 {
                     e.HasMorePages = true;
                     return;
                 }
-                e.Graphics.DrawString(line, font, brush, margin.Left, y);
+                g.DrawString(lines[next], font, brush, margin.Left, y);
+                next++;
                 y += lineH;
             }
             e.HasMorePages = false;

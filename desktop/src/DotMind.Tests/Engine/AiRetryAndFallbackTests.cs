@@ -22,16 +22,18 @@ public sealed class AiRetryAndFallbackTests
         private readonly int _failCount;
         private readonly int _status;
         private readonly TimeSpan? _retryAfter;
+        private readonly string _providerId;
         public int Calls { get; private set; }
 
-        public FlakyClient(int failCount, int status, TimeSpan? retryAfter = null)
+        public FlakyClient(int failCount, int status, TimeSpan? retryAfter = null, string providerId = "flaky")
         {
             _failCount = failCount;
             _status = status;
             _retryAfter = retryAfter;
+            _providerId = providerId;
         }
 
-        public string ProviderId => "flaky";
+        public string ProviderId => _providerId;
         public string DisplayName => "Flaky";
         public bool IsConfigured => true;
         public AiCapabilities Capabilities => AiCapabilities.Text;
@@ -185,5 +187,41 @@ public sealed class AiRetryAndFallbackTests
             Assert.Equal("gemini", client.ProviderId);
         }
         finally { try { Directory.Delete(dir, recursive: true); } catch { } }
+    }
+
+    // -- Quota guard sits OUTSIDE retry: warn once, not once per attempt -----
+
+    [Fact]
+    public async Task Quota_Warning_Fires_Once_Even_When_Inner_Retries()
+    {
+        var store = FreshStore(out var dir);
+        var usageDir = Path.Combine(Path.GetTempPath(), $"dotmind-usage-{Guid.NewGuid():N}");
+        try
+        {
+            // Saturate gemini's built-in free-tier cap so ShouldWarn fires.
+            var usage = new AiUsageMonitor(usageDir);
+            for (int i = 0; i < 250; i++)
+                usage.RecordCall("gemini", inputTokens: 1, outputTokens: 1);
+
+            int prompts = 0;
+            Func<UsageWarning, Task<bool>> prompt = _ => { prompts++; return Task.FromResult(true); };
+
+            // gemini provider that 429s once, then succeeds. Retry is INNER,
+            // QuotaGuard is OUTER — the stack the factory builds.
+            var flaky = new FlakyClient(failCount: 1, status: 429, providerId: "gemini");
+            var retrying = NoWait(flaky);
+            var guarded = new QuotaGuardAiClient(retrying, store, usage, prompt);
+
+            var result = await guarded.CompleteAsync(Hi, AiTier.Fast);
+
+            Assert.Equal("ok", result);
+            Assert.Equal(2, flaky.Calls); // inner retried the 429
+            Assert.Equal(1, prompts);     // but the user was asked only once
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { }
+            try { Directory.Delete(usageDir, recursive: true); } catch { }
+        }
     }
 }

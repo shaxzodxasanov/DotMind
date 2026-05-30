@@ -84,17 +84,20 @@ public sealed class AiClientFactory
 
     private IAiClient Create(string providerId, AiTask task)
     {
-        var prompt = WarningPrompt;
         IAiClient client = providerId switch
         {
-            AnthropicClient.Id => new AnthropicClient(_secrets, task, _trace, _usage, prompt, _http),
-            GeminiClient.Id    => new GeminiClient(_secrets, task, _trace, _usage, prompt, _http),
-            OpenAiClient.Id    => new OpenAiClient(_secrets, task, _trace, _usage, prompt, _http),
-            DeepSeekClient.Id  => new DeepSeekClient(_secrets, task, _trace, _usage, prompt, _http),
-            GrokClient.Id      => new GrokClient(_secrets, task, _trace, _usage, prompt, _http),
+            AnthropicClient.Id => new AnthropicClient(_secrets, task, _trace, _usage, _http),
+            GeminiClient.Id    => new GeminiClient(_secrets, task, _trace, _usage, _http),
+            OpenAiClient.Id    => new OpenAiClient(_secrets, task, _trace, _usage, _http),
+            DeepSeekClient.Id  => new DeepSeekClient(_secrets, task, _trace, _usage, _http),
+            GrokClient.Id      => new GrokClient(_secrets, task, _trace, _usage, _http),
             _ => throw new InvalidOperationException($"Noma'lum AI provayder: '{providerId}'. Sozlamalardan tekshiring."),
         };
-        // Every provider gets transparent rate-limit / transient-error retries.
-        return new RetryingAiClient(client);
+        // Decorator stack (outer → inner):
+        //   QuotaGuard  — pre-flight quota warning, fires once per logical call
+        //   Retrying    — transparent 429/5xx/network retries with backoff
+        //   concrete    — the real provider client
+        // QuotaGuard must wrap Retrying so a retried call doesn't re-prompt.
+        return new QuotaGuardAiClient(new RetryingAiClient(client), _secrets, _usage, WarningPrompt);
     }
 }
