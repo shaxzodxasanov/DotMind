@@ -53,6 +53,15 @@ public sealed class OcrProcessingPage : UserControl
     /// </summary>
     private readonly Dictionary<string, Label> _estimateLabels = new();
 
+    /// <summary>
+    /// Page-navigation hook. Set by the host (ShellForm) so the Ctrl+1/2/3
+    /// shortcuts work even when this page lives in a standalone FeatureWindow,
+    /// where the shell's own KeyPreview never sees the keys.
+    /// </summary>
+    [System.ComponentModel.Browsable(false)]
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public Action<Type>? NavigateRequested { get; set; }
+
     public OcrProcessingPage(LocalEngine api, AppStateService state)
     {
         _api = api;
@@ -143,9 +152,9 @@ public sealed class OcrProcessingPage : UserControl
         var quickActions = new FlowLayoutPanel
         {
             Dock = DockStyle.Top,
-            Height = 60,
+            Height = 116,
             Padding = new Padding(0, 0, 0, 8),
-            WrapContents = false,
+            WrapContents = true,
         };
 
         var tablesBtn = MakeQuickButton(
@@ -174,7 +183,15 @@ public sealed class OcrProcessingPage : UserControl
             estimateKey: "brailleDocx");
         brailleDocxBtn.Click += async (_, _) => await ConvertDocxToBrailleAsync();
 
-        quickActions.Controls.AddRange([tablesBtn, imagesBtn, codesBtn, brailleDocxBtn]);
+        // Emboss — opens the emboss dialog (raw BRF passthrough / save .brf).
+        // Needs no active document (the dialog has its own file picker), so it
+        // is not part of _actionButtons and never triggers the auto-open flow.
+        var embossBtn = MakeQuickButton(
+            Strings.T("processing.quick.emboss"),
+            Color.FromArgb(0x0E, 0x76, 0x4E));
+        embossBtn.Click += (_, _) => OpenEmbossDialog();
+
+        quickActions.Controls.AddRange([tablesBtn, imagesBtn, codesBtn, brailleDocxBtn, embossBtn]);
         Controls.Add(quickActions);
 
         _actionButtons = [extractBtn, convertBtn, packageBtn, tablesBtn, imagesBtn, codesBtn, brailleDocxBtn];
@@ -227,6 +244,11 @@ public sealed class OcrProcessingPage : UserControl
         };
         _aiFastModelBox.Leave  += (_, _) => { if (!_aiBarSuppressEvents) ApplyAiSelection(providerChanged: false); };
         _aiSmartModelBox.Leave += (_, _) => { if (!_aiBarSuppressEvents) ApplyAiSelection(providerChanged: false); };
+
+        // Clicking the empty page area or the document label with no document
+        // open pops the file picker — "interact with anything → pick a file".
+        Click += async (_, _) => { if (_state.ActiveDocument is null) await EnsureDocumentAsync(); };
+        _docLabel.Click += async (_, _) => { if (_state.ActiveDocument is null) await EnsureDocumentAsync(); };
     }
 
     private Panel BuildAiBar()
@@ -515,14 +537,67 @@ public sealed class OcrProcessingPage : UserControl
         Cursor = busy ? Cursors.WaitCursor : Cursors.Default;
     }
 
-    private DotMind.Core.DocumentRead? RequireDoc()
+    /// <summary>
+    /// Returns the active document, or — when none is open — pops the Open File
+    /// dialog so a click on any action immediately lets the user pick a file.
+    /// Returns null only if the user cancels or the upload fails.
+    /// </summary>
+    private async Task<DotMind.Core.DocumentRead?> EnsureDocumentAsync()
     {
         var doc = _state.ActiveDocument;
-        if (doc is null)
+        if (doc is not null) return doc;
+
+        var path = FileDialogs.PickOpen(FindForm(), Strings.T("dialog.openfile.title"), FileDialogs.DocumentFilter);
+        if (path is null) return null;
+
+        try
         {
-            _logBox.AppendText(Strings.T("processing.no_file") + Environment.NewLine);
+            var resp = await _api.UploadDocumentAsync(path);
+            if (resp is null) { Log("ERROR: " + Strings.T("processing.no_file")); return null; }
+
+            var uploaded = new DotMind.Core.DocumentRead(
+                resp.Id, resp.Filename, resp.MimeType, resp.SizeBytes, null, null, DateTime.UtcNow);
+            _state.SetActiveDocument(uploaded);
+            return uploaded;
         }
-        return doc;
+        catch (Exception ex)
+        {
+            Log("ERROR: " + ex.Message);
+            return null;
+        }
+    }
+
+    /// <summary>Open the emboss dialog (raw BRF passthrough / save .brf).</summary>
+    private void OpenEmbossDialog()
+    {
+        using var dlg = new EmbossDialog(_api, documentTitle: _state.ActiveDocument?.Filename);
+        dlg.ShowDialog(FindForm());
+    }
+
+    /// <summary>
+    /// Keyboard shortcuts for the processing window. ProcessCmdKey fires no
+    /// matter which child control has focus and no matter whether the page is
+    /// hosted in the shell or a standalone FeatureWindow — which is exactly why
+    /// the old shell-only KeyPreview hotkeys never worked here.
+    /// </summary>
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        switch (keyData)
+        {
+            case Keys.Control | Keys.O: _ = EnsureDocumentAsync();        return true;
+            case Keys.Control | Keys.P: OpenEmbossDialog();               return true;
+            case Keys.Control | Keys.E: _ = ExtractOnlyAsync();           return true;
+            case Keys.Control | Keys.D: _ = ConvertToDocxAsync();         return true;
+            case Keys.Control | Keys.B: _ = PackageBookAsync();           return true;
+            case Keys.Control | Keys.U: _ = ConvertDocxToBrailleAsync();  return true;
+            case Keys.Control | Keys.T: _ = ExtractTablesAsync();         return true;
+            case Keys.Control | Keys.I: _ = ExtractImagesAsync();         return true;
+            case Keys.Control | Keys.K: _ = ExtractCodesAsync();          return true;
+            case Keys.Control | Keys.D1: NavigateRequested?.Invoke(typeof(DashboardPage));     return true;
+            case Keys.Control | Keys.D2: NavigateRequested?.Invoke(typeof(OcrProcessingPage)); return true;
+            case Keys.Control | Keys.D3: NavigateRequested?.Invoke(typeof(ExportPage));        return true;
+        }
+        return base.ProcessCmdKey(ref msg, keyData);
     }
 
     private (CancellationTokenSource cts, IProgress<ProgressReport> reporter) StartProgress(ProgressPlan plan)
@@ -544,7 +619,7 @@ public sealed class OcrProcessingPage : UserControl
 
     private async Task ExtractOnlyAsync()
     {
-        var doc = RequireDoc();
+        var doc = await EnsureDocumentAsync();
         if (doc is null) return;
 
         _logBox.Clear();
@@ -591,7 +666,7 @@ public sealed class OcrProcessingPage : UserControl
 
     private async Task ConvertToDocxAsync()
     {
-        var doc = RequireDoc();
+        var doc = await EnsureDocumentAsync();
         if (doc is null) return;
 
         _logBox.Clear();
@@ -656,7 +731,7 @@ public sealed class OcrProcessingPage : UserControl
 
     private async Task PackageBookAsync()
     {
-        var doc = RequireDoc();
+        var doc = await EnsureDocumentAsync();
         if (doc is null) return;
 
         const string docxMime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -765,7 +840,7 @@ public sealed class OcrProcessingPage : UserControl
 
     private async Task RunQuickExtractAsync(QuickKind kind)
     {
-        var doc = RequireDoc();
+        var doc = await EnsureDocumentAsync();
         if (doc is null) return;
 
         _logBox.Clear();
@@ -857,7 +932,7 @@ public sealed class OcrProcessingPage : UserControl
     /// </summary>
     private async Task ConvertDocxToBrailleAsync()
     {
-        var doc = RequireDoc();
+        var doc = await EnsureDocumentAsync();
         if (doc is null) return;
 
         const string docxMime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
