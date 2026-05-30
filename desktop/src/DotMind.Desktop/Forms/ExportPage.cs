@@ -71,30 +71,10 @@ public sealed class ExportPage : UserControl
 
     private void PrintBrf()
     {
-        using var dlg = new OpenFileDialog
-        {
-            Title = Strings.T("export.dialog.pick_brf"),
-            Filter = $"{Strings.T("filter.braille")}|*.brf;*.brl;*.txt|{Strings.T("filter.all")}|*.*",
-        };
-        if (dlg.ShowDialog(FindForm()) != DialogResult.OK) return;
-
-        try
-        {
-            var printer = _api.PrintBrfFile(dlg.FileName, FindForm());
-            SetStatus(printer is null
-                ? Strings.T("export.cancelled")
-                : string.Format(Strings.T("export.sent"), printer),
-                printer is null ? Color.Orange : Color.FromArgb(0x22, 0xC5, 0x5E));
-        }
-        catch (Exception ex)
-        {
-            SetStatus(string.Format(Strings.T("export.failed"), ex.Message), Color.FromArgb(0xEF, 0x44, 0x44));
-        }
-    }
-
-    private void SetStatus(string text, Color color)
-    {
-        _statusLabel.Text = text;
-        _statusLabel.ForeColor = color;
+        // The simple "pick a BRF and GDI-print it" flow is superseded by the
+        // full emboss dialog: embosser model, A4/A3/booklet layout, page range,
+        // copies, raw passthrough or save-to-file.
+        using var dlg = new EmbossDialog(_api);
+        dlg.ShowDialog(FindForm());
     }
 }

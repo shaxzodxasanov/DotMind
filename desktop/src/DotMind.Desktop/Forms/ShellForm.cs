@@ -295,6 +295,13 @@ public sealed class ShellForm : Form
             OpenFeature(entry.PageType);
     }
 
+    /// <summary>Navigate by page type — used by feature pages' own shortcuts.</summary>
+    private void NavigateToType(Type pageType)
+    {
+        var idx = Array.FindIndex(_entries, e => e.PageType == pageType);
+        if (idx >= 0) NavigateTo(idx);
+    }
+
     private void HighlightNav(int index)
     {
         for (int i = 0; i < _navButtons.Length; i++)
@@ -340,6 +347,11 @@ public sealed class ShellForm : Form
         var title = entry?.Name ?? pageType.Name;
 
         var content = (UserControl)Program.Services.GetRequiredService(pageType);
+        // Let the processing page's Ctrl+1/2/3 shortcuts drive shell navigation
+        // even though it lives in its own FeatureWindow (the shell's KeyPreview
+        // never sees keys routed to a separate top-level window).
+        if (content is OcrProcessingPage ocr)
+            ocr.NavigateRequested = NavigateToType;
         var window = new FeatureWindow(title, content, SuggestSizeFor(pageType))
         {
             Owner = this,

@@ -25,6 +25,7 @@ using System.Text.Json;
 using DotMind.Core;
 using DotMind.Desktop.Engine;
 using DotMind.Desktop.Engine.Cloud;
+using DotMind.Desktop.Engine.Emboss;
 using DotMind.Desktop.Engine.Liblouis;
 using DotMind.Desktop.Engine.Logging;
 using DotMind.Desktop.Localization;
@@ -60,6 +61,7 @@ public sealed class LocalEngine
     private readonly DocxReader _docxReader = new();
     private readonly DocxBuilder _docxBuilder = new();
     private readonly PrintService _print = new();
+    private readonly EmbosserService _embosser = new();
     private readonly FileLogger _logger;
 
     private readonly Dictionary<Guid, DocumentRecord> _documents = new();
@@ -635,6 +637,36 @@ public sealed class LocalEngine
         var name = _print.PrintBrfFile(brfPath, owner);
         _logger.Info("print", name is null ? "User cancelled" : $"Sent to {name}");
         return name;
+    }
+
+    // -- embossing -----------------------------------------------------------
+
+    /// <summary>Installed Windows printer names (embossers included).</summary>
+    public static IReadOnlyList<string> InstalledPrinters() => RawPrinterHelper.InstalledPrinters();
+
+    /// <summary>Load a braille source file (.brf/.brl/.txt/.docx) as BRF text.</summary>
+    public EmbossSource LoadEmbossSource(string path)
+    {
+        _logger.Info("emboss", $"Loading source {path}");
+        return _embosser.Load(path);
+    }
+
+    /// <summary>Impose BRF text into a ready-to-send byte stream for the embosser.</summary>
+    public byte[] FormatEmboss(string brf, EmbossOptions opts, string? title) =>
+        _embosser.Format(brf, opts, title);
+
+    /// <summary>Stream formatted BRF straight to a printer queue (RAW passthrough).</summary>
+    public void EmbossRaw(string printerName, byte[] data)
+    {
+        _logger.Info("emboss", $"Embossing {data.Length:N0} bytes → {printerName}");
+        _embosser.Emboss(printerName, data);
+    }
+
+    /// <summary>Save the formatted BRF stream to a file.</summary>
+    public void SaveEmbossBrf(string path, byte[] data)
+    {
+        _logger.Info("emboss", $"Saving BRF {path} ({data.Length:N0} bytes)");
+        _embosser.SaveBrf(path, data);
     }
 
     // -- settings ------------------------------------------------------------
