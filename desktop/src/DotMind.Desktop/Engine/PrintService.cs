@@ -29,10 +29,11 @@ public sealed class PrintService
 
         var doc = new PrintDocument { DocumentName = Path.GetFileName(brfPath) };
         // Read the whole file up front and page through it with a persistent
-        // index. A StreamReader-in-the-handler would lose one line at every page
-        // boundary (the while-condition reads the next line, then returns without
-        // drawing it when the page is full); a dropped braille line is silent
-        // data loss, so we only advance the index after a line is rendered.
+        // index. The old StreamReader-in-the-handler approach lost one line at
+        // every page boundary: the while-condition read the next line, but when
+        // the page was full it returned without drawing it, so that line never
+        // made it onto paper. A dropped braille line on an embosser is a silent
+        // data-loss bug, so we keep the line until it is actually rendered.
         var lines = File.ReadAllLines(brfPath);
         int next = 0;
 
